@@ -47,9 +47,9 @@ jobs:
             --address "${{ inputs.address }}" \
             --city "${{ inputs.city }}" \
             --radius-km "${{ inputs.radius_km }}" \
-            --limit 10 --db data/mtzx.sqlite3 --output reports/radius_top10.json
+            --limit 50 --db data/mtzx.sqlite3 --output reports/radius_top50.json
       - uses: actions/upload-artifact@v4
         with:
-          name: mtzx-radius-top10
-          path: reports/radius_top10.json
+          name: mtzx-radius-top50
+          path: reports/radius_top50.json
           if-no-files-found: error
