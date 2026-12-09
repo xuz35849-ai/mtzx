@@ -1,137 +1,101 @@
 (function () {
-  if (!/(^|\\.)meituan\\.com$/i.test(location.hostname)) {
-    window.MTZX = { startScan: function () { alert("请先打开美团官方页面"); } };
+  const host = location.hostname;
+  if (!/(^|\.)meituan\.com$/i.test(host)) {
+    window.MTZX = { active: false };
     return;
   }
 
-  const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
-  let running = false;
-  let seen = new Set();
+  const seen = new Set();
+  let lastManualGestureAt = 0;
+  let lastScanAt = 0;
+  let debounceTimer = null;
+  let total = 0;
 
-  function visible(el) {
-    const r = el.getBoundingClientRect();
-    const s = getComputedStyle(el);
-    return r.width > 0 && r.height > 0 &&
-      s.display !== "none" && s.visibility !== "hidden" &&
-      Number(s.opacity) !== 0 && r.bottom > 0 && r.top < innerHeight;
+  const normalize = value => (value || "").replace(/\s+/g, " ").trim();
+
+  function isVisible(el) {
+    const rect = el.getBoundingClientRect();
+    const style = getComputedStyle(el);
+    return rect.width > 0 && rect.height > 0 &&
+      style.display !== "none" && style.visibility !== "hidden" &&
+      Number(style.opacity) !== 0 &&
+      rect.bottom > 0 && rect.top < window.innerHeight;
   }
 
-  function normalize(value) {
-    return (value || "").replace(/\\s+/g, " ").trim();
-  }
-
-  function extract() {
+  function collectVisible() {
     const nodes = Array.from(document.querySelectorAll(
       "div,li,article,section,[class*='goods'],[class*='product']"
     ));
     const candidates = [];
 
     for (const el of nodes) {
-      if (!visible(el)) continue;
+      if (!isVisible(el)) continue;
       const text = normalize(el.innerText);
       if (text.length < 8 || text.length > 360) continue;
       if (!/(¥|￥|元)/.test(text) || !/(月售|已售|销量)/.test(text)) continue;
 
-      const r = el.getBoundingClientRect();
-      if (r.height > 460 || r.height < 24 || r.width < 90) continue;
-      candidates.push({ el, text, rect: r });
+      const rect = el.getBoundingClientRect();
+      if (rect.height < 24 || rect.height > 460 || rect.width < 90) continue;
+      candidates.push({ el, text, rect });
     }
 
-    // Keep the smallest element that contains both price and sales.
-    // The previous logic discarded a child whenever its parent also matched,
-    // which could discard every real product card on nested layouts.
-    const candidateSet = new Set(candidates.map(x => x.el));
-    const smallest = candidates.filter(item => {
-      for (const child of Array.from(item.el.children)) {
-        if (candidateSet.has(child) && normalize(child.innerText) === item.text) {
-          return false;
-        }
-      }
-      return true;
+    const candidateElements = new Set(candidates.map(item => item.el));
+    const selected = candidates.filter(item => {
+      return !Array.from(item.el.children).some(child =>
+        candidateElements.has(child) &&
+        normalize(child.innerText) === item.text
+      );
     });
 
-    const found = [];
-    for (const item of smallest) {
+    let added = 0;
+    for (const item of selected) {
       const key = item.text;
       if (seen.has(key)) continue;
       seen.add(key);
-      found.push({
-        raw_text: item.text,
-        screen_y: Math.round(item.rect.top),
-        captured_at: new Date().toISOString()
-      });
+      added++;
     }
+    total += added;
 
-    return {
-      items: found,
-      debug: {
-        visible_nodes: nodes.filter(visible).length,
-        price_sales_candidates: candidates.length,
-        selected_candidates: smallest.length,
-        body_text_length: (document.body.innerText || "").length,
-        body_text_sample: normalize(document.body.innerText).slice(0, 1200)
-      }
-    };
+    window.MTZXBridge?.onCapture(JSON.stringify({
+      type: "count",
+      total,
+      added,
+      pageTextLength: (document.body?.innerText || "").length,
+      matchedNodes: candidates.length
+    }));
   }
 
-  window.MTZX = {
-    startScan: async function () {
-      if (running) return;
-      running = true;
-      seen = new Set(); // Every button press starts a fresh scan.
-      let stable = 0;
-      let lastHeight = 0;
-      let total = 0;
-      let screenCount = 0;
-      let lastDebug = {};
+  function scheduleManualScan() {
+    clearTimeout(debounceTimer);
+    debounceTimer = setTimeout(() => {
+      if (Date.now() - lastManualGestureAt > 3500) return;
+      const now = Date.now();
+      if (now - lastScanAt < 450) return;
+      lastScanAt = now;
+      collectVisible();
+    }, 700);
+  }
 
-      try {
-        for (let screen = 1; screen <= 20; screen++) {
-          await sleep(900);
-          const result = extract();
-          total += result.items.length;
-          screenCount = screen;
-          lastDebug = result.debug;
+  // Only react to real user gestures; MTzx never scrolls the page itself.
+  document.addEventListener("touchstart", () => {
+    lastManualGestureAt = Date.now();
+  }, { passive: true, capture: true });
 
-          window.MTZXBridge && window.MTZXBridge.onCapture(JSON.stringify({
-            type: "screen",
-            screen,
-            url: location.href,
-            title: document.title,
-            items: result.items,
-            debug: result.debug
-          }));
+  document.addEventListener("wheel", () => {
+    lastManualGestureAt = Date.now();
+  }, { passive: true, capture: true });
 
-          const height = Math.max(
-            document.body.scrollHeight,
-            document.documentElement.scrollHeight
-          );
-          if (height === lastHeight) stable++; else stable = 0;
-          lastHeight = height;
-          if (stable >= 3) break;
-
-          window.scrollBy({
-            top: Math.max(450, Math.floor(innerHeight * 0.75)),
-            behavior: "smooth"
-          });
-          await sleep(1100);
-        }
-      } catch (error) {
-        window.MTZXBridge && window.MTZXBridge.onCapture(JSON.stringify({
-          type: "error",
-          message: String(error)
-        }));
-      } finally {
-        window.MTZXBridge && window.MTZXBridge.onCapture(JSON.stringify({
-          type: "complete",
-          screens: screenCount,
-          extracted_this_run: total,
-          unique_candidates: seen.size,
-          debug: lastDebug,
-          note: "候选来自当前页面可见文字；需核对，未显示字段不作推断。"
-        }));
-        running = false;
-      }
+  document.addEventListener("scroll", () => {
+    if (Date.now() - lastManualGestureAt <= 3500) {
+      scheduleManualScan();
     }
+  }, { passive: true, capture: true });
+
+  window.MTZX = {
+    active: true,
+    getCount: () => total
   };
+
+  // Read the first visible screen once after the store page has rendered.
+  setTimeout(collectVisible, 1200);
 })();
