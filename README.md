@@ -2,7 +2,9 @@
 
 美团店铺商品销量数据分析与区域排名模型。
 
-## 当前版本：V1.3（高德地址解析 + 10公里排名）
+## 当前版本：V1.4（前10家超市单品销量与销售额分析）
+
+核心目标：先按指定月份的美团门店SKU销售明细汇总，筛选销售额前10家超市，再输出这10家超市的单品销量、销售额明细，以及跨店单品销量榜和销售额榜。旧版按店铺月售排名的流程仅作为候选店铺查询，不是本项目最终商品分析结果。
 
 输入地址后使用高德地图 Web 服务地理编码 API 转换为 GCJ-02 坐标，以该坐标为圆心搜索 10 公里内已导入的店铺，按月售降序取前 50 名。
 
@@ -35,6 +37,18 @@ CSV：data/stores.csv（数据文件需由你自行上传；模板为 data/store
 字段：store_id, store_name, address, monthly_sales, source, collected_at, verified, latitude, longitude
 
 latitude/longitude 必须成对填写，且采用 GCJ-02。没有坐标的店铺不会进入半径排名。
+
+## 单品销售分析（V1.4）
+
+上传获授权的SKU明细到 `data/sku_sales.csv`，字段模板见 `data/sku_sales_template.csv`。必需字段：`store_id, store_name, platform, period, sku_id, product_name, spec, category, unit_price, quantity, sales_amount, source, collected_at, verified`。`period` 使用 `YYYY-MM`；仅纳入 `platform=meituan`、`verified=true` 且有来源和采集时间的记录。销售额使用订单商品行实际成交金额，不能用标价乘销量替代优惠后的成交额。
+
+运行：
+
+```bash
+python -m src.mtzx.sku_analysis --input data/sku_sales.csv --period 2026-11 --output reports/top10_supermarket_sku_sales.json
+```
+
+报告包括：按SKU汇总销售额排序的前10家超市、每家店的SKU明细、10家店合并后的单品销量前50和销售额前50。该模块不会自动抓取美团私有数据，也不会从地图POI推算销量。
 
 ## 地址查询示例
 
