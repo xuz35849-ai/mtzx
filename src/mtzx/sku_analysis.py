@@ -33,7 +33,10 @@ def analyze(input_csv: str | Path, period: str) -> dict:
         for line, row in enumerate(reader, start=2):
             if row["period"].strip() != period:
                 continue
-            if row["store_type"].strip().lower() not in {"supermarket", "超市", "综合超市", "生活超市", "社区超市"}:\n                excluded += 1\n                continue\n            if row["platform"].strip().lower() != "meituan" or row["verified"].strip().lower() not in {"true", "1", "yes", "是"}:
+            if row["store_type"].strip().lower() not in {"supermarket", "超市", "综合超市", "生活超市", "社区超市"}:
+                excluded += 1
+                continue
+            if row["platform"].strip().lower() != "meituan" or row["verified"].strip().lower() not in {"true", "1", "yes", "是"}:
                 excluded += 1
                 continue
             if not row["source"].strip() or not row["collected_at"].strip():
