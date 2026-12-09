@@ -1,0 +1,55 @@
+{
+  "policy_version": "1.0",
+  "platform": "Meituan",
+  "region": "湖北省恩施州建始县",
+  "radius_km": 10,
+  "ranking": {
+    "metric": "monthly_sales",
+    "order": "descending",
+    "limit": 10
+  },
+  "deduplication": {
+    "enabled": true,
+    "preferred_key": "platform_store_id",
+    "fallback_keys": ["normalized_store_name", "normalized_address"]
+  },
+  "include_categories": [
+    "综合超市",
+    "社区超市",
+    "生活超市",
+    "便利店",
+    "连锁便利店",
+    "24小时便利店"
+  ],
+  "exclude_categories": [
+    "餐饮",
+    "奶茶",
+    "咖啡",
+    "水果店",
+    "蔬菜店",
+    "药店",
+    "烟酒专卖店",
+    "生鲜专卖店（非综合超市）",
+    "其他非超市、非便利店商户"
+  ],
+  "data_requirements": {
+    "monthly_sales_must_be_real": true,
+    "source_required": true,
+    "collected_at_required": true,
+    "verification_status_required": true,
+    "allowed_sources": ["公开且允许再利用的数据", "明确授权的数据"],
+    "prohibited_methods": [
+      "绕过登录",
+      "绕过验证码",
+      "绕过访问控制",
+      "绕过反爬机制",
+      "伪造月售数据"
+    ]
+  },
+  "important_limitations": [
+    "地图POI名录不等于美团在营店铺列表",
+    "地图POI数据不包含可直接使用的美团月售销量",
+    "无真实月售或无来源凭证的记录不得参与销量排名",
+    "本文件定义筛选政策；需在采集与导入代码中实现后才会自动生效"
+  ]
+}
