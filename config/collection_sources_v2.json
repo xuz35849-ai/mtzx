@@ -1,0 +1,32 @@
+{
+  "version": "2.0",
+  "collection_routes": [
+    {
+      "id": "meituan_app_ui",
+      "description": "用户正常访问的美团超市/便利店页面逐屏采集",
+      "requires_user_visible_session": true,
+      "requires_evidence_per_screen": true,
+      "automation_allowed_only_when_platform_permits": true
+    },
+    {
+      "id": "merchant_miniprogram_ui",
+      "description": "用户正常访问且获授权的商家小程序逐屏识别或官方数据导出",
+      "requires_user_visible_session": true,
+      "requires_evidence_per_screen": true,
+      "prefer_official_structured_export": true
+    }
+  ],
+  "prohibited": [
+    "bypass_login_or_verification",
+    "bypass_access_controls_or_anti_bot",
+    "invent_sales_values",
+    "infer_sales_from_price_or_popularity",
+    "treat_monthly_sales_label_as_order_line_quantity"
+  ],
+  "ranking": {
+    "store_selection_metric": "verified_displayed_monthly_sales",
+    "per_store_top_quantity": 50,
+    "per_store_top_sales_amount": 50,
+    "sales_amount_requires": "actual_transaction_amount_or_authorized_report"
+  }
+}
