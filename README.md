@@ -2,62 +2,55 @@
 
 美团店铺商品销量数据分析与区域排名模型。
 
-## 目标
+## 当前版本：V1.1
 
-输入一个地址或区域，基于公开可访问页面及用户明确授权的数据，整理店铺月售数据，按销量筛选区域前 10 名，并生成可核验报告。
+输入地址或区域关键词，从已导入的合法公开/授权数据中筛选店铺，按月售数量排序，输出前 10 名 JSON 报告。
 
-## 数据边界
+## 数据合规边界
 
-- 仅采集无需绕过登录、验证码、访问控制或技术限制的公开数据。
-- 授权数据必须由数据所有者合法提供，并遵守平台条款及适用法律。
-- 不保存账号密码、Cookie、访问令牌等登录凭据。
-- 对缺失、估算、无法核验的数据明确标记，不伪造销量。
-- 记录数据来源、采集时间、统计周期和核验状态。
+- 仅使用允许访问和再利用的公开数据，或明确授权的数据导出。
+- 不绕过登录、验证码、访问控制、签名校验或反爬机制。
+- 不保存账号密码、Cookie、访问令牌。
+- 不伪造月售数量；缺失、估算或未核验的数据必须如实标记。
+- 报告保留来源、采集时间和核验状态。
 
-## 当前版本
+## 手机端如何使用
 
-项目初始化阶段。先实现 CSV 导入、字段校验、去重、销量排序、前 10 名报告和自动化测试；接入网页采集前，先确认可用的数据来源及其许可。
+无需在手机上安装 Python。可先通过 GitHub 网页上传 CSV 数据文件到仓库，或在本地电脑/服务器运行程序。
 
-## 目录规划
+CSV 模板：data/stores_template.csv
 
-```
-mtzx/
-├── README.md
-├── requirements.txt
-├── .gitignore
-├── data/sample_stores.csv
-├── src/mtzx/__init__.py
-├── src/mtzx/pipeline.py
-├── src/mtzx/report.py
-├── tests/test_pipeline.py
-└── docs/data_dictionary.md
-```
+必需字段：
+store_id, store_name, address, monthly_sales, source, collected_at, verified
 
-## 数据字段
+## 命令行运行（Python 3.10+）
 
-| 字段 | 含义 |
-|---|---|
-| store_id | 店铺唯一标识 |
-| store_name | 店铺名称 |
-| address | 店铺地址 |
-| monthly_sales | 月售数量（整数） |
-| source | 数据来源 |
-| collected_at | 采集时间 |
-| verified | 是否已核验 |
-
-## 本地运行
-
-需要 Python 3.10 或更高版本。
+导入授权数据：
 
 ```bash
-python -m pip install -r requirements.txt
-python -m src.mtzx.pipeline --input data/sample_stores.csv --output reports
+python -m src.mtzx.service import --input data/stores.csv --db data/mtzx.sqlite3
 ```
 
-## 验收标准
+按地址/区域查询前 10 名：
 
-1. 无效销量、缺失必填字段会被拒绝或单独记录。
-2. 重复店铺按稳定标识去重。
-3. 按月售数量降序排列，最多输出 10 家。
-4. 报告保留来源和核验状态。
-5. 自动化测试覆盖空数据、重复数据、无效数据和并列销量。
+```bash
+python -m src.mtzx.service search --area "台北市中山区" --limit 10 --db data/mtzx.sqlite3 --output reports/area_top10.json
+```
+
+运行自动化测试：
+
+```bash
+python -m unittest discover -s tests -v
+```
+
+## 核心模块
+
+- src/mtzx/pipeline.py：CSV 字段校验、去重和基础排名。
+- src/mtzx/storage.py：SQLite 数据库和数据导入。
+- src/mtzx/service.py：区域查询和 JSON 报告。
+- tests/：自动化测试。
+- docs/data_sources.md：数据源合规与接入要求。
+
+## 当前限制
+
+地址查询目前使用地址文本包含匹配，不是地图半径搜索或地理编码。程序不会自动连接美团，也不会声称获取实时美团销量。下一步需先确认合法、稳定且允许自动化使用的数据源。
