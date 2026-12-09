@@ -146,7 +146,7 @@ class MainActivity : Activity() {
     }
 
     private fun esc(s: String): String = s.replace("&", "&amp;").replace("<", "&lt;")
-        .replace(">", "&gt;").replace("\\"", "&quot;").replace("'", "&#39;")
+        .replace(">", "&gt;").replace("\"", "&quot;").replace("'", "&#39;")
 
     private fun buildReportHtml(): String {
         val topStores = stores.values.sortedByDescending { it.optDouble("salesValue", -1.0) }.take(10)
