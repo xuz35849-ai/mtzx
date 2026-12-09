@@ -41,7 +41,8 @@ class MainActivity : Activity() {
         val open = Button(this).apply { text = "打开美团官方网页" }
         val export = Button(this).apply { text = "生成采集报告文件（HTML）" }
         val ocr = Button(this).apply { text = "OCR识别当前屏幕（与网页文字交叉核对）" }
-        val capture = Button(this).apply { text = "采集当前屏幕数据" }
+        val capture = Button(this).apply { text = "立即采集当前屏幕" }
+        val autoScroll = Button(this).apply { text = "人工滑动自动采集：已开启" }
         status = TextView(this).apply { text = "等待店铺列表"; textSize = 14f; setPadding(4, 8, 4, 8) }
         ranking = TextView(this).apply { text = "店铺月售 TOP 10\n先采集店铺列表，再逐个进入店铺并手动滑动商品列表。"; textSize = 14f; setPadding(4, 4, 4, 8) }
         web = WebView(this).apply {
@@ -78,6 +79,15 @@ class MainActivity : Activity() {
         }
         export.setOnClickListener { createReportFile() }
         ocr.setOnClickListener { runVisibleOcr() }
+        autoScroll.setOnClickListener {
+            web.evaluateJavascript("(function(){if(!window.MTZX)return '脚本未就绪';return window.MTZX.setEnabled(!window.MTZX.isEnabled())?'ON':'OFF';})()") { result ->
+                val enabled = result?.contains("ON") == true
+                runOnUiThread {
+                    autoScroll.text = if (enabled) "人工滑动自动采集：已开启" else "人工滑动自动采集：已暂停"
+                    status.text = if (enabled) "已开启：你手动滑动页面时自动采集" else "已暂停自动采集"
+                }
+            }
+        }
         capture.setOnClickListener {
             if (!::web.isInitialized || web.url.isNullOrBlank()) {
                 status.text = "尚未打开网页，请先打开美团官方网页"
@@ -94,7 +104,7 @@ class MainActivity : Activity() {
                 }
             }
         }
-        root.addView(urlInput); root.addView(open); root.addView(capture); root.addView(ocr); root.addView(export); root.addView(status)
+        root.addView(urlInput); root.addView(open); root.addView(autoScroll); root.addView(capture); root.addView(ocr); root.addView(export); root.addView(status)
         root.addView(ranking, LinearLayout.LayoutParams(-1, 210))
         root.addView(web, LinearLayout.LayoutParams(-1, 0, 1f))
         setContentView(root)
@@ -140,7 +150,21 @@ class MainActivity : Activity() {
                             item.put("shop", matchedShop)
                             products[matchedShop + "|" + name] = item
                         }
-                        status.text = "已记录店铺 " + stores.size + " 家｜商品 " + products.size + " 条｜当前店铺：" + shop
+                        val known = products.values.filter { it.optDouble("salesValue", -1.0) >= 0.0 }
+                        val revenue = known.sumOf { it.optDouble("price", 0.0) * it.optDouble("salesValue", 0.0) }
+                        val topProducts = products.values.filter { it.optString("shop") == shop && it.optDouble("salesValue", -1.0) >= 0.0 }
+                            .sortedByDescending { it.optDouble("salesValue", -1.0) }.take(10)
+                        status.text = "店铺 " + stores.size + " 家｜商品 " + products.size + " 条｜有销量 " + known.size + " 条｜估算销售额 ¥" + String.format(Locale.US, "%.2f", revenue)
+                        ranking.text = buildString {
+                            append("当前店铺商品销量 TOP 10\n")
+                            if (topProducts.isEmpty()) append("当前页面尚未识别到带销量的商品。继续手动滑动页面。\n")
+                            topProducts.forEachIndexed { index, item ->
+                                append(index + 1).append(". ").append(item.optString("name"))
+                                    .append("｜").append(item.optString("salesText"))
+                                    .append("｜¥").append(String.format(Locale.US, "%.2f", item.optDouble("price", 0.0))).append("\n")
+                            }
+                            append("\n已自动去重累计；销售额按单价×页面销量估算。")
+                        }
                     }
                 }
             }
