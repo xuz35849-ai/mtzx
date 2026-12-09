@@ -34,7 +34,7 @@
   }
   function emit() {
     const list = Array.from(stores.values()).sort((a,b)=>b.salesValue-a.salesValue);
-    window.MTZXBridge?.onCapture(JSON.stringify({type:"storeResults",total:list.length,top10:list.slice(0,10)}));
+    window.MTZXBridge?.onCapture(JSON.stringify({type:"storeResults",total:list.length,top10:list}));
   }
   function scan(reason) {
     const nodes = Array.from(document.querySelectorAll("div,li,article,section"));
