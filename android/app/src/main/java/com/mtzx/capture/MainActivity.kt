@@ -108,7 +108,14 @@ class MainActivity : Activity() {
                             val item = arr.optJSONObject(i) ?: continue
                             val name = item.optString("name").trim()
                             if (name.isEmpty()) continue
-                            products[shop + "|" + name] = item
+                            val rawShop = item.optString("shop", shop).trim().ifEmpty { shop }
+                            val normalizedRaw = rawShop.replace(Regex("[\\s·•|｜_-]"), "")
+                            val matchedShop = stores.keys.firstOrNull { known ->
+                                val normalizedKnown = known.replace(Regex("[\\s·•|｜_-]"), "")
+                                normalizedRaw.contains(normalizedKnown) || normalizedKnown.contains(normalizedRaw)
+                            } ?: rawShop
+                            item.put("shop", matchedShop)
+                            products[matchedShop + "|" + name] = item
                         }
                         status.text = "已记录店铺 " + stores.size + " 家｜商品 " + products.size + " 条｜当前店铺：" + shop
                     }
