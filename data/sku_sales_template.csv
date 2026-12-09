@@ -1,1 +1,1 @@
-store_id,store_name,platform,period,sku_id,product_name,spec,category,unit_price,quantity,sales_amount,source,collected_at,verified
+store_id,store_name,store_type,platform,period,sku_id,product_name,spec,category,unit_price,quantity,sales_amount,source,collected_at,verified
