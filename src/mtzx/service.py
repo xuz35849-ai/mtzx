@@ -1,13 +1,14 @@
-"""Import a permitted CSV dataset and rank shops within a 10 km radius."""
+"""Import permitted CSV data and rank shops within 10 km of an address."""
 from __future__ import annotations
 import argparse
 import json
 from pathlib import Path
 from typing import Any
+from src.mtzx.geocode import geocode_address
 from src.mtzx.pipeline import load_stores
 from src.mtzx.storage import import_rows, search_radius
 
-def export_report(rows: list[dict[str, Any]], center: dict[str, float], radius_km: float,
+def export_report(rows: list[dict[str, Any]], center: dict[str, Any], radius_km: float,
                   output: str | Path) -> None:
     path = Path(output)
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -22,9 +23,12 @@ def main() -> None:
     sub = parser.add_subparsers(dest="command", required=True)
     imp = sub.add_parser("import", help="Import a permitted CSV export")
     imp.add_argument("--input", required=True)
-    query = sub.add_parser("search", help="Search shops within a radius of a coordinate")
-    query.add_argument("--lat", type=float, required=True, help="Center latitude (WGS84)")
-    query.add_argument("--lon", type=float, required=True, help="Center longitude (WGS84)")
+    query = sub.add_parser("search", help="Search shops within 10 km of an address or coordinate")
+    center = query.add_mutually_exclusive_group(required=True)
+    center.add_argument("--address", help="Search center address; geocoded by Gaode")
+    center.add_argument("--lat", type=float, help="Center latitude (Gaode GCJ-02)")
+    query.add_argument("--lon", type=float, help="Center longitude (required with --lat)")
+    query.add_argument("--city", help="City hint for address geocoding")
     query.add_argument("--radius-km", type=float, default=10.0)
     query.add_argument("--limit", type=int, default=10)
     query.add_argument("--output", default="reports/radius_top10.json")
@@ -35,10 +39,18 @@ def main() -> None:
         print(json.dumps({"valid_rows": len(rows), "invalid_rows": errors,
                           "inserted": inserted, "duplicate_records_skipped": skipped},
                          ensure_ascii=False, indent=2))
+        return
+    if args.address:
+        center_data = geocode_address(args.address, args.city)
+        lat, lon = float(center_data["latitude"]), float(center_data["longitude"])
     else:
-        rows = search_radius(args.db, args.lat, args.lon, args.radius_km, args.limit)
-        export_report(rows, {"latitude": args.lat, "longitude": args.lon}, args.radius_km, args.output)
-        print(f"Radius: {args.radius_km} km; results: {len(rows)}; report: {args.output}")
+        if args.lon is None:
+            parser.error("--lon is required when --lat is used")
+        lat, lon = args.lat, args.lon
+        center_data = {"latitude": lat, "longitude": lon, "coordinate_system": "GCJ-02"}
+    rows = search_radius(args.db, lat, lon, args.radius_km, args.limit)
+    export_report(rows, center_data, args.radius_km, args.output)
+    print(f"Radius: {args.radius_km} km; results: {len(rows)}; report: {args.output}")
 
 if __name__ == "__main__":
     main()
