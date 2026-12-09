@@ -1,0 +1,55 @@
+name: MTzx address search
+
+on:
+  workflow_dispatch:
+    inputs:
+      address:
+        description: "查询中心地址"
+        required: true
+        type: string
+      city:
+        description: "城市（可选，用于提高地址解析准确度）"
+        required: false
+        type: string
+      radius_km:
+        description: "搜索半径（公里，默认10）"
+        required: true
+        default: "10"
+        type: string
+
+jobs:
+  search:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Check data and API key
+        env:
+          AMAP_WEB_KEY: ${{ secrets.AMAP_WEB_KEY }}
+        run: |
+          if [ -z "$AMAP_WEB_KEY" ]; then
+            echo "Missing repository Actions secret AMAP_WEB_KEY"
+            exit 1
+          fi
+          if [ ! -f data/stores.csv ]; then
+            echo "Missing data/stores.csv. Upload a permitted store dataset first."
+            exit 1
+          fi
+      - name: Import store dataset
+        run: python -m src.mtzx.service import --input data/stores.csv --db data/mtzx.sqlite3
+      - name: Geocode address and rank nearby shops
+        env:
+          AMAP_WEB_KEY: ${{ secrets.AMAP_WEB_KEY }}
+        run: |
+          python -m src.mtzx.service search \
+            --address "${{ inputs.address }}" \
+            --city "${{ inputs.city }}" \
+            --radius-km "${{ inputs.radius_km }}" \
+            --limit 10 --db data/mtzx.sqlite3 --output reports/radius_top10.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mtzx-radius-top10
+          path: reports/radius_top10.json
+          if-no-files-found: error
