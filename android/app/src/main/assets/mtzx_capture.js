@@ -1,101 +1,57 @@
 (function () {
-  const host = location.hostname;
-  if (!/(^|\.)meituan\.com$/i.test(host)) {
-    window.MTZX = { active: false };
-    return;
-  }
-
+  if (!/(^|\.)meituan\.com$/i.test(location.hostname)) return;
   const seen = new Set();
-  let lastManualGestureAt = 0;
-  let lastScanAt = 0;
-  let debounceTimer = null;
-  let total = 0;
+  let total = 0, lastGesture = 0, timer = null;
+  const norm = s => (s || "").replace(/\s+/g, " ").trim();
 
-  const normalize = value => (value || "").replace(/\s+/g, " ").trim();
-
-  function isVisible(el) {
-    const rect = el.getBoundingClientRect();
-    const style = getComputedStyle(el);
-    return rect.width > 0 && rect.height > 0 &&
-      style.display !== "none" && style.visibility !== "hidden" &&
-      Number(style.opacity) !== 0 &&
-      rect.bottom > 0 && rect.top < window.innerHeight;
-  }
-
-  function collectVisible() {
-    const nodes = Array.from(document.querySelectorAll(
-      "div,li,article,section,[class*='goods'],[class*='product']"
-    ));
-    const candidates = [];
-
+  function scan(reason) {
+    const bodyText = norm(document.body?.innerText || "");
+    const nodes = Array.from(document.querySelectorAll("div,li,article,section"));
+    const matches = [];
     for (const el of nodes) {
-      if (!isVisible(el)) continue;
-      const text = normalize(el.innerText);
-      if (text.length < 8 || text.length > 360) continue;
-      if (!/(¥|￥|元)/.test(text) || !/(月售|已售|销量)/.test(text)) continue;
-
-      const rect = el.getBoundingClientRect();
-      if (rect.height < 24 || rect.height > 460 || rect.width < 90) continue;
-      candidates.push({ el, text, rect });
+      const r = el.getBoundingClientRect();
+      if (r.width < 70 || r.height < 18 || r.height > 520 ||
+          r.bottom <= 0 || r.top >= innerHeight) continue;
+      const text = norm(el.innerText);
+      if (text.length < 5 || text.length > 500) continue;
+      if (/(¥|￥|\d+元)/.test(text) && /(月售|已售|销量)/.test(text)) {
+        matches.push({el, text, area:r.width*r.height});
+      }
     }
-
-    const candidateElements = new Set(candidates.map(item => item.el));
-    const selected = candidates.filter(item => {
-      return !Array.from(item.el.children).some(child =>
-        candidateElements.has(child) &&
-        normalize(child.innerText) === item.text
-      );
-    });
-
+    // Prefer compact matching containers; discard an ancestor when a matching
+    // descendant has the same complete text.
+    const chosen = matches.filter(x => !matches.some(y =>
+      y.el !== x.el && x.el.contains(y.el) && y.text === x.text
+    ));
     let added = 0;
-    for (const item of selected) {
-      const key = item.text;
-      if (seen.has(key)) continue;
-      seen.add(key);
-      added++;
+    for (const x of chosen) {
+      if (!seen.has(x.text)) { seen.add(x.text); added++; }
     }
     total += added;
-
     window.MTZXBridge?.onCapture(JSON.stringify({
-      type: "count",
-      total,
-      added,
-      pageTextLength: (document.body?.innerText || "").length,
-      matchedNodes: candidates.length
+      type:"diagnostic", total, added, reason,
+      bodyLength:bodyText.length, nodes:nodes.length,
+      matchCount:matches.length, chosenCount:chosen.length,
+      sample:bodyText.slice(0,900)
     }));
   }
 
-  function scheduleManualScan() {
-    clearTimeout(debounceTimer);
-    debounceTimer = setTimeout(() => {
-      if (Date.now() - lastManualGestureAt > 3500) return;
-      const now = Date.now();
-      if (now - lastScanAt < 450) return;
-      lastScanAt = now;
-      collectVisible();
-    }, 700);
+  function schedule(reason) {
+    clearTimeout(timer);
+    timer = setTimeout(() => scan(reason), 650);
   }
-
-  // Only react to real user gestures; MTzx never scrolls the page itself.
-  document.addEventListener("touchstart", () => {
-    lastManualGestureAt = Date.now();
-  }, { passive: true, capture: true });
-
-  document.addEventListener("wheel", () => {
-    lastManualGestureAt = Date.now();
-  }, { passive: true, capture: true });
-
+  document.addEventListener("touchstart", () => { lastGesture=Date.now(); }, {passive:true,capture:true});
+  document.addEventListener("touchend", () => {
+    lastGesture=Date.now();
+    schedule("手指滑动结束");
+  }, {passive:true,capture:true});
+  document.addEventListener("wheel", () => { lastGesture=Date.now(); schedule("人工滚轮"); }, {passive:true,capture:true});
   document.addEventListener("scroll", () => {
-    if (Date.now() - lastManualGestureAt <= 3500) {
-      scheduleManualScan();
-    }
-  }, { passive: true, capture: true });
+    if (Date.now()-lastGesture < 4000) schedule("人工滑动");
+  }, {passive:true,capture:true});
 
-  window.MTZX = {
-    active: true,
-    getCount: () => total
-  };
-
-  // Read the first visible screen once after the store page has rendered.
-  setTimeout(collectVisible, 1200);
+  window.MTZX = {active:true, getCount:()=>total, scan:()=>scan("手动诊断")};
+  // Recheck after the SPA has had time to render its product list.
+  setTimeout(()=>scan("页面初始读取"),1500);
+  setTimeout(()=>scan("页面延迟读取"),4500);
 })();
