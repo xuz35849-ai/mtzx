@@ -41,6 +41,7 @@ class MainActivity : Activity() {
         val open = Button(this).apply { text = "打开美团官方网页" }
         val export = Button(this).apply { text = "生成采集报告文件（HTML）" }
         val ocr = Button(this).apply { text = "OCR识别当前屏幕（与网页文字交叉核对）" }
+        val capture = Button(this).apply { text = "采集当前屏幕数据" }
         status = TextView(this).apply { text = "等待店铺列表"; textSize = 14f; setPadding(4, 8, 4, 8) }
         ranking = TextView(this).apply { text = "店铺月售 TOP 10\n先采集店铺列表，再逐个进入店铺并手动滑动商品列表。"; textSize = 14f; setPadding(4, 4, 4, 8) }
         web = WebView(this).apply {
@@ -77,7 +78,23 @@ class MainActivity : Activity() {
         }
         export.setOnClickListener { createReportFile() }
         ocr.setOnClickListener { runVisibleOcr() }
-        root.addView(urlInput); root.addView(open); root.addView(ocr); root.addView(export); root.addView(status)
+        capture.setOnClickListener {
+            if (!::web.isInitialized || web.url.isNullOrBlank()) {
+                status.text = "尚未打开网页，请先打开美团官方网页"
+                Toast.makeText(this, "请先打开美团页面", Toast.LENGTH_SHORT).show()
+            } else {
+                status.text = "正在触发当前页面采集…"
+                web.evaluateJavascript("(function(){if(window.MTZX && typeof window.MTZX.scan === 'function'){window.MTZX.scan();return '已触发';}return '采集脚本未就绪，请刷新页面后重试';})()") { result ->
+                    val message = result?.trim('"') ?: "无返回"
+                    runOnUiThread {
+                        if (message == "已触发") status.text = "采集指令已触发；店铺 " + stores.size + " 家，商品 " + products.size + " 条（数据回传后更新）"
+                        else status.text = message
+                        Toast.makeText(this, message, Toast.LENGTH_LONG).show()
+                    }
+                }
+            }
+        }
+        root.addView(urlInput); root.addView(open); root.addView(capture); root.addView(ocr); root.addView(export); root.addView(status)
         root.addView(ranking, LinearLayout.LayoutParams(-1, 210))
         root.addView(web, LinearLayout.LayoutParams(-1, 0, 1f))
         setContentView(root)
