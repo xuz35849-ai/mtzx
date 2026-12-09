@@ -2,6 +2,8 @@ package com.mtzx.capture
 
 import android.annotation.SuppressLint
 import android.app.Activity
+import android.content.Intent
+import android.net.Uri
 import android.os.Bundle
 import android.webkit.JavascriptInterface
 import android.webkit.WebChromeClient
@@ -10,10 +12,12 @@ import android.webkit.WebViewClient
 import android.widget.Button
 import android.widget.EditText
 import android.widget.LinearLayout
-import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
 import org.json.JSONObject
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 class MainActivity : Activity() {
     private lateinit var web: WebView
@@ -21,27 +25,19 @@ class MainActivity : Activity() {
     private lateinit var ranking: TextView
     private lateinit var urlInput: EditText
     private val allowedHost = Regex("(^|[.])meituan[.]com$", RegexOption.IGNORE_CASE)
+    private val stores = linkedMapOf<String, JSONObject>()
+    private val products = linkedMapOf<String, JSONObject>()
+    private var pendingDocument = ""
 
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(12, 12, 12, 12) }
-        urlInput = EditText(this).apply {
-            setSingleLine(true)
-            setText("https://h5.waimai.meituan.com/waimai/mindex/home")
-            hint = "美团官方网页地址"
-        }
+        urlInput = EditText(this).apply { setSingleLine(true); setText("https://h5.waimai.meituan.com/waimai/mindex/home"); hint = "美团官方网页地址" }
         val open = Button(this).apply { text = "打开美团官方网页" }
-        status = TextView(this).apply {
-            text = "等待店铺列表"
-            textSize = 14f
-            setPadding(4, 8, 4, 8)
-        }
-        ranking = TextView(this).apply {
-            text = "店铺月售 TOP 10\n请进入店铺列表并手动滑动页面"
-            textSize = 14f
-            setPadding(4, 4, 4, 8)
-        }
+        val export = Button(this).apply { text = "生成采集报告文件（HTML）" }
+        status = TextView(this).apply { text = "等待店铺列表"; textSize = 14f; setPadding(4, 8, 4, 8) }
+        ranking = TextView(this).apply { text = "店铺月售 TOP 10\n先采集店铺列表，再逐个进入店铺并手动滑动商品列表。"; textSize = 14f; setPadding(4, 4, 4, 8) }
         web = WebView(this).apply {
             settings.javaScriptEnabled = true
             settings.domStorageEnabled = true
@@ -51,36 +47,32 @@ class MainActivity : Activity() {
             addJavascriptInterface(CaptureBridge(), "MTZXBridge")
             webViewClient = object : WebViewClient() {
                 override fun shouldOverrideUrlLoading(view: WebView, url: String): Boolean {
-                    val host = runCatching { android.net.Uri.parse(url).host.orEmpty() }.getOrDefault("")
+                    val host = runCatching { Uri.parse(url).host.orEmpty() }.getOrDefault("")
                     if (url.startsWith("https://") && allowedHost.containsMatchIn(host)) return false
                     Toast.makeText(this@MainActivity, "仅允许美团 HTTPS 页面", Toast.LENGTH_SHORT).show()
                     return true
                 }
                 override fun onPageFinished(view: WebView, url: String) {
                     super.onPageFinished(view, url)
-                    val host = android.net.Uri.parse(url).host.orEmpty()
+                    val host = Uri.parse(url).host.orEmpty()
                     if (allowedHost.containsMatchIn(host)) {
                         val script = assets.open("mtzx_capture.js").bufferedReader().use { it.readText() }
                         view.evaluateJavascript(script, null)
-                        runOnUiThread { status.text = "页面已打开，正在读取店铺月售" }
+                        status.text = "页面已打开：可见店铺/商品信息将随人工滑动采集"
                     }
                 }
             }
         }
         open.setOnClickListener {
             val url = urlInput.text.toString().trim()
-            val host = runCatching { android.net.Uri.parse(url).host.orEmpty() }.getOrDefault("")
+            val host = runCatching { Uri.parse(url).host.orEmpty() }.getOrDefault("")
             if (!url.startsWith("https://") || !allowedHost.containsMatchIn(host)) {
                 Toast.makeText(this, "请输入美团官方 HTTPS 地址", Toast.LENGTH_SHORT).show()
-            } else {
-                status.text = "正在打开页面"
-                web.loadUrl(url)
-            }
+            } else { status.text = "正在打开页面"; web.loadUrl(url) }
         }
-        root.addView(urlInput)
-        root.addView(open)
-        root.addView(status)
-        root.addView(ranking, LinearLayout.LayoutParams(-1, 230))
+        export.setOnClickListener { createReportFile() }
+        root.addView(urlInput); root.addView(open); root.addView(export); root.addView(status)
+        root.addView(ranking, LinearLayout.LayoutParams(-1, 210))
         root.addView(web, LinearLayout.LayoutParams(-1, 0, 1f))
         setContentView(root)
     }
@@ -90,28 +82,114 @@ class MainActivity : Activity() {
         fun onCapture(payload: String) {
             runOnUiThread {
                 val obj = runCatching { JSONObject(payload) }.getOrNull() ?: return@runOnUiThread
-                if (obj.optString("type") != "storeResults") return@runOnUiThread
-                val total = obj.optInt("total")
-                val added = obj.optInt("added")
-                val bodyLength = obj.optInt("bodyLength")
-                val matches = obj.optInt("matchCount")
-                status.text = "已采集店铺：$total 家｜本次新增：$added 家｜识别候选：$matches"
-                val arr = obj.optJSONArray("top10")
-                if (arr == null || arr.length() == 0) {
-                    ranking.text = "店铺月售 TOP 10\n暂未识别到店铺。请进入美团店铺列表页，再手动滑动。\n页面文字长度：$bodyLength"
-                } else {
-                    val lines = StringBuilder("店铺月售 TOP 10（按月售从高到低）\n")
-                    for (i in 0 until arr.length()) {
-                        val item = arr.optJSONObject(i) ?: continue
-                        val name = item.optString("name", "未识别店名")
-                        val sales = item.optString("monthlySales", "月售未显示")
-                        lines.append(i + 1).append(". ").append(name)
-                            .append("｜").append(sales).append("\n")
+                when (obj.optString("type")) {
+                    "storeResults" -> {
+                        val arr = obj.optJSONArray("top10") ?: return@runOnUiThread
+                        for (i in 0 until arr.length()) {
+                            val item = arr.optJSONObject(i) ?: continue
+                            val name = item.optString("name").trim()
+                            if (name.isNotEmpty()) stores[name] = item
+                        }
+                        val top = stores.values.sortedByDescending { it.optDouble("salesValue", -1.0) }.take(10)
+                        status.text = "已记录店铺 " + stores.size + " 家｜商品 " + products.size + " 条"
+                        ranking.text = buildString {
+                            append("店铺月售 TOP 10\n")
+                            top.forEachIndexed { index, item ->
+                                append(index + 1).append(". ").append(item.optString("name"))
+                                    .append("｜").append(item.optString("monthlySales")).append("\n")
+                            }
+                            append("\n进入以上店铺逐个浏览商品页，手动滑动采集。")
+                        }
                     }
-                    ranking.text = lines.toString()
+                    "productResults" -> {
+                        val shop = obj.optString("shop", "未识别店铺")
+                        val arr = obj.optJSONArray("products")
+                        if (arr != null) for (i in 0 until arr.length()) {
+                            val item = arr.optJSONObject(i) ?: continue
+                            val name = item.optString("name").trim()
+                            if (name.isEmpty()) continue
+                            products[shop + "|" + name] = item
+                        }
+                        status.text = "已记录店铺 " + stores.size + " 家｜商品 " + products.size + " 条｜当前店铺：" + shop
+                    }
                 }
             }
         }
+    }
+
+    private fun createReportFile() {
+        if (stores.isEmpty() && products.isEmpty()) {
+            Toast.makeText(this, "目前没有采集到数据，请先浏览店铺列表和商品页", Toast.LENGTH_LONG).show()
+            return
+        }
+        pendingDocument = buildReportHtml()
+        val stamp = SimpleDateFormat("yyyyMMdd_HHmm", Locale.getDefault()).format(Date())
+        val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE); type = "text/html"
+            putExtra(Intent.EXTRA_TITLE, "MTzx_美团店铺商品销售报告_" + stamp + ".html")
+        }
+        startActivityForResult(intent, 7101)
+    }
+
+    @Deprecated("Deprecated")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == 7101 && resultCode == RESULT_OK) {
+            val uri = data?.data ?: return
+            try {
+                contentResolver.openOutputStream(uri)?.bufferedWriter(Charsets.UTF_8)?.use { it.write(pendingDocument) }
+                Toast.makeText(this, "报告文件已保存", Toast.LENGTH_LONG).show()
+            } catch (e: Exception) {
+                Toast.makeText(this, "保存失败：" + (e.message ?: "未知错误"), Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
+    private fun esc(s: String): String = s.replace("&", "&amp;").replace("<", "&lt;")
+        .replace(">", "&gt;").replace("\\"", "&quot;").replace("'", "&#39;")
+
+    private fun buildReportHtml(): String {
+        val topStores = stores.values.sortedByDescending { it.optDouble("salesValue", -1.0) }.take(10)
+        val out = StringBuilder()
+        out.append("<!doctype html><html lang='zh-CN'><meta charset='UTF-8'><meta name='viewport' content='width=device-width,initial-scale=1'>")
+        out.append("<title>MTzx店铺商品销售报告</title><style>body{font-family:Arial,sans-serif;padding:16px;line-height:1.5}table{border-collapse:collapse;width:100%;margin:8px 0 24px}th,td{border:1px solid #bbb;padding:6px;text-align:left;font-size:13px}h2{margin-top:28px}</style><body>")
+        out.append("<h1>MTzx 美团店铺商品销售采集报告</h1><p>生成时间：")
+        out.append(esc(SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault()).format(Date())))
+        out.append("</p><p>说明：仅整理页面可见数据；销售额为商品单价×页面销量的估算值，不代表平台结算金额。未显示或未识别的数据不作推算。</p>")
+        out.append("<h2>一、店铺月售 TOP 10</h2><table><tr><th>排名</th><th>店铺名称</th><th>月售</th></tr>")
+        topStores.forEachIndexed { i, s ->
+            out.append("<tr><td>").append(i + 1).append("</td><td>").append(esc(s.optString("name")))
+                .append("</td><td>").append(esc(s.optString("monthlySales"))).append("</td></tr>")
+        }
+        out.append("</table>")
+        topStores.forEachIndexed { index, store ->
+            val shop = store.optString("name")
+            val items = products.values.filter { it.optString("shop") == shop }
+            val bySales = items.sortedByDescending { it.optDouble("salesValue", -1.0) }.take(50)
+            val byRevenue = items.sortedByDescending { it.optDouble("price", 0.0) * it.optDouble("salesValue", 0.0) }.take(50)
+            out.append("<h2>").append(index + 1).append("、").append(esc(shop)).append("</h2>")
+            out.append("<p>店铺月售：").append(esc(store.optString("monthlySales"))).append("｜已采集商品：").append(items.size).append(" 条</p>")
+            appendProductTable(out, "商品销量 TOP 50", bySales, false)
+            appendProductTable(out, "商品销售额 TOP 50（估算）", byRevenue, true)
+        }
+        out.append("<small>采集方式：用户在美团页面手动浏览/滑动，应用读取当前页面可见文字。若商品未出现在页面或字段识别失败，将不会进入排名。</small></body></html>")
+        return out.toString()
+    }
+
+    private fun appendProductTable(out: StringBuilder, title: String, items: List<JSONObject>, revenue: Boolean) {
+        out.append("<h3>").append(title).append("</h3><table><tr><th>排名</th><th>商品名称</th><th>单价</th><th>页面销量</th>")
+        if (revenue) out.append("<th>估算销售额</th>")
+        out.append("</tr>")
+        items.forEachIndexed { i, p ->
+            val price = p.optDouble("price", 0.0)
+            val sales = p.optDouble("salesValue", 0.0)
+            out.append("<tr><td>").append(i + 1).append("</td><td>").append(esc(p.optString("name")))
+                .append("</td><td>¥").append(String.format(Locale.US, "%.2f", price))
+                .append("</td><td>").append(esc(p.optString("salesText")))
+            if (revenue) out.append("</td><td>¥").append(String.format(Locale.US, "%.2f", price * sales))
+            out.append("</td></tr>")
+        }
+        out.append("</table>")
     }
 
     override fun onDestroy() {
