@@ -2,9 +2,9 @@
 
 美团店铺商品销量数据分析与区域排名模型。
 
-## 当前版本：V1.1
+## 当前版本：V1.2（10公里半径排名）
 
-输入地址或区域关键词，从已导入的合法公开/授权数据中筛选店铺，按月售数量排序，输出前 10 名 JSON 报告。
+核心规则：以输入地址对应的中心坐标为圆心，筛选 10 公里内店铺，按月售数量降序取前 10 名。
 
 ## 数据合规边界
 
@@ -14,14 +14,13 @@
 - 不伪造月售数量；缺失、估算或未核验的数据必须如实标记。
 - 报告保留来源、采集时间和核验状态。
 
-## 手机端如何使用
+## 数据导入模板
 
-无需在手机上安装 Python。可先通过 GitHub 网页上传 CSV 数据文件到仓库，或在本地电脑/服务器运行程序。
+CSV：data/stores_template.csv
 
-CSV 模板：data/stores_template.csv
+字段：store_id, store_name, address, monthly_sales, source, collected_at, verified, latitude, longitude
 
-必需字段：
-store_id, store_name, address, monthly_sales, source, collected_at, verified
+latitude/longitude 使用 WGS84 经纬度，必须成对填写。没有坐标的店铺不会进入 10 公里半径搜索。
 
 ## 命令行运行（Python 3.10+）
 
@@ -31,10 +30,10 @@ store_id, store_name, address, monthly_sales, source, collected_at, verified
 python -m src.mtzx.service import --input data/stores.csv --db data/mtzx.sqlite3
 ```
 
-按地址/区域查询前 10 名：
+半径搜索（默认 10 公里）：
 
 ```bash
-python -m src.mtzx.service search --area "台北市中山区" --limit 10 --db data/mtzx.sqlite3 --output reports/area_top10.json
+python -m src.mtzx.service search --lat 25.033 --lon 121.565 --radius-km 10 --limit 10
 ```
 
 运行自动化测试：
@@ -43,14 +42,6 @@ python -m src.mtzx.service search --area "台北市中山区" --limit 10 --db da
 python -m unittest discover -s tests -v
 ```
 
-## 核心模块
-
-- src/mtzx/pipeline.py：CSV 字段校验、去重和基础排名。
-- src/mtzx/storage.py：SQLite 数据库和数据导入。
-- src/mtzx/service.py：区域查询和 JSON 报告。
-- tests/：自动化测试。
-- docs/data_sources.md：数据源合规与接入要求。
-
 ## 当前限制
 
-地址查询目前使用地址文本包含匹配，不是地图半径搜索或地理编码。程序不会自动连接美团，也不会声称获取实时美团销量。下一步需先确认合法、稳定且允许自动化使用的数据源。
+半径计算和排序已实现；地址转经纬度（地理编码）尚未接入，需要选择获许可的地图服务。当前不自动连接美团，不声称取得实时美团月售数据。
