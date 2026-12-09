@@ -2,6 +2,7 @@ package com.mtzx.capture
 
 import android.annotation.SuppressLint
 import android.app.Activity
+import android.graphics.Bitmap
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
@@ -14,6 +15,9 @@ import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
+import com.google.mlkit.vision.common.InputImage
+import com.google.mlkit.vision.text.TextRecognition
+import com.google.mlkit.vision.text.chinese.ChineseTextRecognizerOptions
 import org.json.JSONObject
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -36,6 +40,7 @@ class MainActivity : Activity() {
         urlInput = EditText(this).apply { setSingleLine(true); setText("https://h5.waimai.meituan.com/waimai/mindex/home"); hint = "美团官方网页地址" }
         val open = Button(this).apply { text = "打开美团官方网页" }
         val export = Button(this).apply { text = "生成采集报告文件（HTML）" }
+        val ocr = Button(this).apply { text = "OCR识别当前屏幕（与网页文字交叉核对）" }
         status = TextView(this).apply { text = "等待店铺列表"; textSize = 14f; setPadding(4, 8, 4, 8) }
         ranking = TextView(this).apply { text = "店铺月售 TOP 10\n先采集店铺列表，再逐个进入店铺并手动滑动商品列表。"; textSize = 14f; setPadding(4, 4, 4, 8) }
         web = WebView(this).apply {
@@ -71,7 +76,8 @@ class MainActivity : Activity() {
             } else { status.text = "正在打开页面"; web.loadUrl(url) }
         }
         export.setOnClickListener { createReportFile() }
-        root.addView(urlInput); root.addView(open); root.addView(export); root.addView(status)
+        ocr.setOnClickListener { runVisibleOcr() }
+        root.addView(urlInput); root.addView(open); root.addView(ocr); root.addView(export); root.addView(status)
         root.addView(ranking, LinearLayout.LayoutParams(-1, 210))
         root.addView(web, LinearLayout.LayoutParams(-1, 0, 1f))
         setContentView(root)
@@ -122,6 +128,35 @@ class MainActivity : Activity() {
                 }
             }
         }
+    }
+
+
+    private fun runVisibleOcr() {
+        if (!::web.isInitialized || web.url.isNullOrBlank()) {
+            Toast.makeText(this, "请先打开美团页面", Toast.LENGTH_SHORT).show()
+            return
+        }
+        status.text = "正在识别当前屏幕文字…"
+        val bitmap = Bitmap.createBitmap(web.width.coerceAtLeast(1), web.height.coerceAtLeast(1), Bitmap.Config.ARGB_8888)
+        web.draw(android.graphics.Canvas(bitmap))
+        val recognizer = TextRecognition.getClient(ChineseTextRecognizerOptions.Builder().build())
+        recognizer.process(InputImage.fromBitmap(bitmap, 0))
+            .addOnSuccessListener { result ->
+                val lines = result.textBlocks.flatMap { it.lines }.map { it.text.trim() }.filter { it.isNotEmpty() }
+                val ocrText = lines.joinToString("\n")
+                runOnUiThread {
+                    status.text = "OCR识别完成：${lines.size} 行。请核对OCR文字与网页识别结果；不一致字段不进入正式排名。"
+                    ranking.text = "当前屏幕 OCR 原始结果\n" + ocrText.take(5000)
+                    Toast.makeText(this, "OCR识别完成，共 ${lines.size} 行", Toast.LENGTH_LONG).show()
+                }
+            }
+            .addOnFailureListener { e ->
+                runOnUiThread { status.text = "OCR失败：" + (e.message ?: "未知错误") }
+            }
+            .addOnCompleteListener {
+                recognizer.close()
+                bitmap.recycle()
+            }
     }
 
     private fun createReportFile() {
