@@ -1,1 +1,1 @@
-store_id,store_name,address,monthly_sales,source,collected_at,verified
+store_id,store_name,address,monthly_sales,source,collected_at,verified,latitude,longitude
