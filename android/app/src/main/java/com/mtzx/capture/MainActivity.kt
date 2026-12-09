@@ -18,7 +18,7 @@ class MainActivity : Activity() {
     private lateinit var web: WebView
     private lateinit var status: TextView
     private lateinit var urlInput: EditText
-    private val allowedHost = Regex("(^|\\\\.)meituan\\\\.com$", RegexOption.IGNORE_CASE)
+    private val allowedHost = Regex("(^|[.])meituan[.]com$", RegexOption.IGNORE_CASE)
 
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -80,9 +80,9 @@ class MainActivity : Activity() {
                 when (obj?.optString("type")) {
                     "screen" -> {
                         val count = obj.optJSONArray("items")?.length() ?: 0
-                        status.text = "已读取第 \${obj.optInt("screen")} 屏，本屏候选商品 $count 条"
+                        status.text = "已读取第 ${obj.optInt("screen")} 屏，本屏候选商品 $count 条"
                     }
-                    "complete" -> status.text = "扫描结束；候选去重数 \${obj.optInt("unique_candidates")}，请核对"
+                    "complete" -> status.text = "扫描结束；候选去重数 ${obj.optInt("unique_candidates")}，请核对"
                 }
             }
         }
