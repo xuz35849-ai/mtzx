@@ -31,7 +31,7 @@ class MainActivity : Activity() {
         }
         val open = Button(this).apply { text = "打开美团官方网页" }
         val scan = Button(this).apply { text = "开始逐屏采集可见商品" }
-        status = TextView(this).apply { text = "状态：未打开网页" }
+        status = TextView(this).apply { text = "状态：未打开网页"; textSize = 14f }
         web = WebView(this).apply {
             settings.javaScriptEnabled = true
             settings.domStorageEnabled = true
@@ -51,7 +51,7 @@ class MainActivity : Activity() {
                     if (allowedHost.containsMatchIn(android.net.Uri.parse(url).host.orEmpty())) {
                         val script = assets.open("mtzx_capture.js").bufferedReader().use { it.readText() }
                         view.evaluateJavascript(script, null)
-                        runOnUiThread { status.text = "美团页面已加载；请本人登录后再点击采集" }
+                        runOnUiThread { status.text = "美团页面已加载；请本人登录并进入商品列表后采集" }
                     }
                 }
             }
@@ -64,10 +64,16 @@ class MainActivity : Activity() {
             } else web.loadUrl(url)
         }
         scan.setOnClickListener {
-            web.evaluateJavascript("window.MTZX && window.MTZX.startScan && window.MTZX.startScan();", null)
-            status.text = "正在逐屏读取页面可见信息"
+            web.evaluateJavascript(
+                "window.MTZX && window.MTZX.startScan && window.MTZX.startScan();",
+                null
+            )
+            status.text = "正在逐屏读取页面；请保持商品列表打开"
         }
-        root.addView(urlInput); root.addView(open); root.addView(scan); root.addView(status)
+        root.addView(urlInput)
+        root.addView(open)
+        root.addView(scan)
+        root.addView(status)
         root.addView(web, LinearLayout.LayoutParams(-1, 0, 1f))
         setContentView(root)
     }
@@ -76,13 +82,27 @@ class MainActivity : Activity() {
         @JavascriptInterface
         fun onCapture(payload: String) {
             runOnUiThread {
-                val obj = runCatching { JSONObject(payload) }.getOrNull()
-                when (obj?.optString("type")) {
+                val obj = runCatching { JSONObject(payload) }.getOrNull() ?: return@runOnUiThread
+                when (obj.optString("type")) {
                     "screen" -> {
                         val count = obj.optJSONArray("items")?.length() ?: 0
-                        status.text = "已读取第 ${obj.optInt("screen")} 屏，本屏候选商品 $count 条"
+                        val debug = obj.optJSONObject("debug")
+                        val candidates = debug?.optInt("price_sales_candidates", 0) ?: 0
+                        status.text = "第 ${obj.optInt("screen")} 屏：新增候选 $count 条；价格+销量匹配节点 $candidates"
                     }
-                    "complete" -> status.text = "扫描结束；候选去重数 ${obj.optInt("unique_candidates")}，请核对"
+                    "complete" -> {
+                        val debug = obj.optJSONObject("debug")
+                        val bodyLength = debug?.optInt("body_text_length", 0) ?: 0
+                        val candidates = debug?.optInt("price_sales_candidates", 0) ?: 0
+                        val sample = debug?.optString("body_text_sample", "").orEmpty()
+                        val total = obj.optInt("unique_candidates")
+                        status.text = if (total > 0) {
+                            "扫描结束：共读 ${obj.optInt("screens")} 屏，去重候选 $total 条。请核对商品明细。"
+                        } else {
+                            "本次仍未识别商品。页面文字长度：$bodyLength；价格+销量匹配节点：$candidates。页面文字样本：$sample"
+                        }
+                    }
+                    "error" -> status.text = "采集异常：${obj.optString("message")}"
                 }
             }
         }
