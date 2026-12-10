@@ -132,6 +132,44 @@
       } catch (_) {}
     }, 4000);
   };
-  window.MTZX.stopDiagnostic = function() { state.active=false; };
+  // V5.2: independent Resource Timing fallback for requests missed by fetch/XHR hooks.
+  const timingSeen = new Set();
+  let timingPoll = null;
+  const scanResourceTiming = () => {
+    if (!state.active) return;
+    let entries = [];
+    try { entries = performance.getEntriesByType("resource"); } catch (_) {}
+    for (const entry of entries.slice(-800)) {
+      if (!/\/quickbuy\/v1\/poi\/product\/smooth\/render/i.test(cleanUrl(entry.name))) continue;
+      const key = entry.name + "|" + entry.startTime;
+      if (timingSeen.has(key)) continue;
+      timingSeen.add(key);
+      emit({kind:"resourceTiming", path:cleanUrl(entry.name), status:0,
+        resourceType:"performance-resource", responseBytes:Number(entry.transferSize)||0,
+        durationMs:Math.round(entry.duration||0), initiatorType:entry.initiatorType||"",
+        note:"浏览器资源计时命中商品接口；此记录不含响应正文和HTTP状态。",
+        capturedAt:new Date().toISOString()});
+    }
+  };
+  const hookStatus = {
+    kind:"probeStatus", fetchHookInstalled:typeof window.fetch==="function",
+    xhrHookInstalled:!!(window.XMLHttpRequest && window.XMLHttpRequest.prototype),
+    resourceTimingAvailable:!!(window.performance && performance.getEntriesByType),
+    pageHost:location.hostname, pagePath:location.pathname,
+    message:"网络监听已安装；等待用户手动浏览店内商品以触发商品接口。"
+  };
+  try { window.MTZXBridge && window.MTZXBridge.onNetworkEvent(JSON.stringify(hookStatus)); } catch (_) {}
+  if (typeof PerformanceObserver === "function") {
+    try {
+      const observer = new PerformanceObserver(() => scanResourceTiming());
+      observer.observe({type:"resource", buffered:true});
+    } catch (_) {}
+  }
+  timingPoll = setInterval(scanResourceTiming, 1200);
+  window.MTZX.stopDiagnostic = function() {
+    state.active=false;
+    if (timingPoll) clearInterval(timingPoll);
+    timingPoll=null;
+  };
   try { window.MTZXBridge.onNetworkEvent(JSON.stringify({kind:"ready",message:"网页网络诊断已在文档脚本阶段安装。"})); } catch (_) {}
 })();
