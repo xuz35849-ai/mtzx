@@ -42,9 +42,9 @@ class MainActivity : Activity() {
         val export = Button(this).apply { text = "生成采集报告文件（HTML）" }
         val ocr = Button(this).apply { text = "OCR识别当前屏幕（与网页文字交叉核对）" }
         val capture = Button(this).apply { text = "立即采集当前屏幕" }
-        val autoScroll = Button(this).apply { text = "人工滑动自动采集：已开启" }
-        status = TextView(this).apply { text = "等待店铺列表"; textSize = 14f; setPadding(4, 8, 4, 8) }
-        ranking = TextView(this).apply { text = "店铺月售 TOP 10\n先采集店铺列表，再逐个进入店铺并手动滑动商品列表。"; textSize = 14f; setPadding(4, 4, 4, 8) }
+        val autoScroll = Button(this).apply { text = "锁定当前店铺并启动诊断" }
+        status = TextView(this).apply { text = "请在下方美团网页中手动进入一家店铺"; textSize = 14f; setPadding(4, 8, 4, 8) }
+        ranking = TextView(this).apply { text = "诊断步骤：手动进入店铺后，点击“锁定当前店铺并启动诊断”。页面稳定4秒后读取当前页面。"; textSize = 14f; setPadding(4, 4, 4, 8) }
         web = WebView(this).apply {
             settings.javaScriptEnabled = true
             settings.domStorageEnabled = true
@@ -83,8 +83,8 @@ class MainActivity : Activity() {
             web.evaluateJavascript("(function(){if(!window.MTZX)return '脚本未就绪';return window.MTZX.setEnabled(!window.MTZX.isEnabled())?'ON':'OFF';})()") { result ->
                 val enabled = result?.contains("ON") == true
                 runOnUiThread {
-                    autoScroll.text = if (enabled) "人工滑动自动采集：已开启" else "人工滑动自动采集：已暂停"
-                    status.text = if (enabled) "已开启：你手动滑动页面时自动采集" else "已暂停自动采集"
+                    autoScroll.text = if (enabled) "当前店铺已锁定：诊断运行中" else "锁定当前店铺并启动诊断"
+                    status.text = if (enabled) "已锁定当前店铺；页面稳定4秒后读取。切换店铺将自动停止。" else "诊断已暂停"
                 }
             }
         }
@@ -123,7 +123,7 @@ class MainActivity : Activity() {
                             val name = item.optString("name").trim()
                             if (name.isNotEmpty()) stores[name] = item
                         }
-                        val top = stores.values.sortedByDescending { it.optDouble("salesValue", -1.0) }.take(10)
+                        val top = stores.values.sortedByDescending { it.optDouble("salesValue", -1.0) }.take(50)
                         status.text = "已记录店铺 " + stores.size + " 家｜商品 " + products.size + " 条"
                         ranking.text = buildString {
                             append("店铺月售 TOP 10\n")
@@ -150,20 +150,20 @@ class MainActivity : Activity() {
                             item.put("shop", matchedShop)
                             products[matchedShop + "|" + name] = item
                         }
-                        val known = products.values.filter { it.optDouble("salesValue", -1.0) >= 0.0 }
+                        val known = products.values.filter { it.optDouble("salesValue", -1.0) > 0.0 }
                         val revenue = known.sumOf { it.optDouble("price", 0.0) * it.optDouble("salesValue", 0.0) }
                         val topProducts = products.values.filter { it.optString("shop") == shop && it.optDouble("salesValue", -1.0) >= 0.0 }
                             .sortedByDescending { it.optDouble("salesValue", -1.0) }.take(10)
                         status.text = "店铺 " + stores.size + " 家｜商品 " + products.size + " 条｜有销量 " + known.size + " 条｜估算销售额 ¥" + String.format(Locale.US, "%.2f", revenue)
                         ranking.text = buildString {
-                            append("当前店铺商品销量 TOP 10\n")
+                            append("当前店铺已识别商品（销量大于0）\n")
                             if (topProducts.isEmpty()) append("当前页面尚未识别到带销量的商品。继续手动滑动页面。\n")
                             topProducts.forEachIndexed { index, item ->
                                 append(index + 1).append(". ").append(item.optString("name"))
                                     .append("｜").append(item.optString("salesText"))
                                     .append("｜¥").append(String.format(Locale.US, "%.2f", item.optDouble("price", 0.0))).append("\n")
                             }
-                            append("\n已自动去重累计；销售额按单价×页面销量估算。")
+                            append("\n仅诊断可见页面；零销量已过滤。切换店铺会停止本轮采集。")
                         }
                     }
                 }
@@ -232,30 +232,23 @@ class MainActivity : Activity() {
         .replace(">", "&gt;").replace("\"", "&quot;").replace("'", "&#39;")
 
     private fun buildReportHtml(): String {
-        val topStores = stores.values.sortedByDescending { it.optDouble("salesValue", -1.0) }.take(10)
+        val shopNames = products.values.map { it.optString("shop") }.filter { it.isNotBlank() }.distinct()
         val out = StringBuilder()
         out.append("<!doctype html><html lang='zh-CN'><meta charset='UTF-8'><meta name='viewport' content='width=device-width,initial-scale=1'>")
-        out.append("<title>MTzx店铺商品销售报告</title><style>body{font-family:Arial,sans-serif;padding:16px;line-height:1.5}table{border-collapse:collapse;width:100%;margin:8px 0 24px}th,td{border:1px solid #bbb;padding:6px;text-align:left;font-size:13px}h2{margin-top:28px}</style><body>")
-        out.append("<h1>MTzx 美团店铺商品销售采集报告</h1><p>生成时间：")
+        out.append("<title>MTzx单店商品诊断报告</title><style>body{font-family:Arial,sans-serif;padding:16px;line-height:1.5}table{border-collapse:collapse;width:100%;margin:8px 0 24px}th,td{border:1px solid #bbb;padding:6px;text-align:left;font-size:13px}h2{margin-top:28px}</style><body>")
+        out.append("<h1>MTzx 单店商品诊断报告</h1><p>生成时间：")
         out.append(esc(SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault()).format(Date())))
-        out.append("</p><p>说明：仅整理页面可见数据；销售额为商品单价×页面销量的估算值，不代表平台结算金额。未显示或未识别的数据不作推算。</p>")
-        out.append("<h2>一、店铺月售 TOP 10</h2><table><tr><th>排名</th><th>店铺名称</th><th>月售</th></tr>")
-        topStores.forEachIndexed { i, s ->
-            out.append("<tr><td>").append(i + 1).append("</td><td>").append(esc(s.optString("name")))
-                .append("</td><td>").append(esc(s.optString("monthlySales"))).append("</td></tr>")
-        }
-        out.append("</table>")
-        topStores.forEachIndexed { index, store ->
-            val shop = store.optString("name")
-            val items = products.values.filter { it.optString("shop") == shop }
-            val bySales = items.sortedByDescending { it.optDouble("salesValue", -1.0) }.take(50)
+        out.append("</p><p>说明：本报告仅包含当前手动锁定店铺页面可识别且销量大于0的商品。销售额按采用页面价格×页面销量估算，不代表平台实际成交金额；价格类型仍需人工核实。</p>")
+        shopNames.forEachIndexed { index, shop ->
+            val items = products.values.filter { it.optString("shop") == shop && it.optDouble("salesValue", -1.0) > 0.0 }
+            val bySales = items.sortedByDescending { it.optDouble("salesValue", 0.0) }.take(50)
             val byRevenue = items.sortedByDescending { it.optDouble("price", 0.0) * it.optDouble("salesValue", 0.0) }.take(50)
             out.append("<h2>").append(index + 1).append("、").append(esc(shop)).append("</h2>")
-            out.append("<p>店铺月售：").append(esc(store.optString("monthlySales"))).append("｜已采集商品：").append(items.size).append(" 条</p>")
+            out.append("<p>已识别有效商品：").append(items.size).append(" 条</p>")
             appendProductTable(out, "商品销量 TOP 50", bySales, false)
             appendProductTable(out, "商品销售额 TOP 50（估算）", byRevenue, true)
         }
-        out.append("<small>采集方式：用户在美团页面手动浏览/滑动，应用读取当前页面可见文字。若商品未出现在页面或字段识别失败，将不会进入排名。</small></body></html>")
+        out.append("<small>诊断阶段只读取当前手动锁定店铺的可见页面，不自动切换店铺，也未执行自动品类点击。</small></body></html>")
         return out.toString()
     }
 
