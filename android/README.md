@@ -1,19 +1,28 @@
-# MTzx Android WebView capture prototype (V2.1 alpha)
+# MTZX Android V3 — 单店锁定采集重建版
 
-This source scaffold opens the official Meituan HTTPS site in an Android WebView. The user logs in directly on that official page. It does not provide a lookalike login form, collect passwords, read cookies, or submit orders/payments.
+V3 从单店采集流程重新组织，不再使用旧版店铺列表 TOP10 逻辑。
 
-## Current behavior
-- Restricts navigation to HTTPS hosts under `meituan.com`.
-- Opens the public Meituan H5 entry by default; user can enter another official Meituan HTTPS URL.
-- Injects `assets/mtzx_capture.js` after page load.
-- Starts a user-triggered bounded scan (maximum 20 screens), looking for visible DOM text containing both a currency marker and a displayed sales label (`月售`, `已售`, or `销量`).
-- Deduplicates identical candidate text within one scan and reports per-screen counts.
+## 工作流程
+1. 用户在应用内打开美团官方 HTTPS 页面，并自行登录。
+2. 用户手动进入一个超市/便利店。
+3. 用户点击“我已进入目标店铺｜锁定并开始采集”。
+4. 程序识别店铺名称并锁定；页面连续稳定 4 秒后才读取当前类目。
+5. 程序仅尝试点击店铺页面内识别到的类目控件。每次切换后再次等待页面稳定 4 秒。
+6. 每个类目采集后记录商品；检测到店铺身份变化立即停止，不导航到其他店铺。
+7. 全部识别到的类目处理完毕后，生成该店铺 CSV，包含完整SKU、销量TOP50、估算销售额TOP50及核验字段。
 
-## Limitations
-This is an alpha prototype, not a verified Meituan adapter. Meituan may block WebView, use a different official authentication host, render cards in ways the generic heuristic cannot recognize, or prohibit automated access. If blocked, stop; do not bypass verification, anti-bot controls, or access restrictions. The scanner only emits raw visible-text candidates; it does not guarantee correct product/SKU/price/sales extraction, does not export CSV/JSON, and is not yet connected to the Python analysis pipeline. Human review is required. Missing fields remain blank. Monthly-sales labels are not actual order-line quantities; do not estimate revenue as price multiplied by monthly sales.
+## 数据规则
+- 显示销量明确为 0 的商品不进入有效SKU数据。
+- 销量缺失或无法解析时保留为“待核实”，不当作0，也不参与排名。
+- 页面显示价格标记为“page_displayed_price_unverified”；未经核实不能声称是原价、最低价或实际成交价。
+- 销售额榜为“页面显示价格 × 页面显示销量”的估算值，不是实际GMV。
+- 页面DOM结构无法可靠识别店铺或类目时，程序应停止/报告，而不是猜测或跨店继续。
+- 页面脚本不读取cookie、密码、短信验证码、支付信息，不调用未授权私有接口，也不绕过验证码或反爬限制。
 
-## Build
-Open `android/` in Android Studio, or build with Gradle 8.9+ and Android Gradle Plugin 8.7.3. No Gradle wrapper is included yet. A repository commit does not install an APK on the user's phone.
+## 已知限制
+这是 V3 alpha。美团不同页面可能使用原生容器、动态组件或不同DOM结构；类目控件和商品卡片选择器需要在用户授权登录的真实页面上验证。自动点击仅限候选类目控件，无法保证每个店铺都能自动遍历全部类目。编译成功不代表真实页面采集成功。若无法识别，需收集脱敏页面结构样例后适配。
 
-## Privacy
-Do not send passwords, SMS codes, cookies, or payment details to MTzx. The user authenticates on the official Meituan page. Review and minimize captured page text before sharing.
+## 构建
+从仓库根目录执行：
+`gradle -p android assembleDebug`
+APK 输出：`android/app/build/outputs/apk/debug/app-debug.apk`
