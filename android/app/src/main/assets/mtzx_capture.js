@@ -91,6 +91,20 @@
     return out.slice(0, 60);
   }
 
+  function globalDataCandidates() {
+    return Object.keys(window)
+      .filter(k => /(product|goods|sku|item|category|cate|store|shop|list)/i.test(k))
+      .slice(0, 80)
+      .map(k => {
+        const v = window[k];
+        return {
+          key: k,
+          type: Array.isArray(v) ? "array" : (v === null ? "null" : typeof v),
+          length: Array.isArray(v) ? v.length : undefined
+        };
+      });
+  }
+
   function resourceSummary() {
     return performance.getEntriesByType("resource")
       .map(x => {
@@ -147,6 +161,7 @@
           pageTitle: document.title,
           pageUrl: location.origin + location.pathname,
           categoryCandidates: visibleCategories(),
+          globalDataCandidates: globalDataCandidates(),
           resourcePaths: resourceSummary(),
           note: "仅诊断当前手动锁定店铺的可见页面；未执行自动品类点击。"
         },
