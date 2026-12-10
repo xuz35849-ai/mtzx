@@ -106,16 +106,55 @@
   const XHR = window.XMLHttpRequest;
   if (XHR && XHR.prototype) {
     const originalOpen = XHR.prototype.open, originalSend = XHR.prototype.send;
-    XHR.prototype.open = function(method, url) { this.__mtzxUrl = url; return originalOpen.apply(this, arguments); };
+    XHR.prototype.open = function(method, url) {
+      this.__mtzxUrl = url;
+      this.__mtzxMethod = method;
+      return originalOpen.apply(this, arguments);
+    };
     XHR.prototype.send = function() {
-      this.addEventListener("load", function() {
+      const xhr = this;
+      const target = /\\/quickbuy\\/v1\\/poi\\/product\\/smooth\\/render/i.test(cleanUrl(xhr.__mtzxUrl || ""));
+      if (target) emit({kind:"xhrProbe",stage:"send",path:cleanUrl(xhr.__mtzxUrl),
+        responseType:xhr.responseType||"",message:"已观察到商品接口XHR发送。",capturedAt:new Date().toISOString()});
+      xhr.addEventListener("loadend", function() {
+        const url = xhr.__mtzxUrl || xhr.responseURL;
+        if (!firstParty(url)) return;
+        const type = (()=>{try{return xhr.getResponseHeader("content-type")||"";}catch(_){return "";}})();
+        const responseType = xhr.responseType || "";
+        const finish = (body, method) => {
+          if (target) emit({kind:"xhrProbe",stage:"loadend",path:cleanUrl(url),
+            httpStatus:Number(xhr.status)||0,responseType,contentType:type,
+            bodyLength:(body||"").length,extractionMethod:method,
+            message:"商品接口XHR已结束，正在解析可读取的响应内容。",capturedAt:new Date().toISOString()});
+          record(url, xhr.status, type, body || "", (body||"").length);
+        };
         try {
-          if (!firstParty(this.__mtzxUrl || this.responseURL)) return;
-          let body = "";
-          if (typeof this.responseText === "string") body = this.responseText;
-          const type = this.getResponseHeader("content-type") || "";
-          record(this.__mtzxUrl || this.responseURL, this.status, type, body, body.length);
-        } catch (_) { record(this.__mtzxUrl || this.responseURL,this.status,"", "",0); }
+          if (responseType === "json") {
+            const value = xhr.response;
+            const body = value == null ? "" : JSON.stringify(value);
+            finish(body, "json-response");
+          } else if (responseType === "blob") {
+            const blob = xhr.response;
+            if (blob && blob.size <= state.maxBody && typeof blob.text === "function") {
+              blob.text().then(body=>finish(body,"blob-text")).catch(()=>finish("","blob-read-failed"));
+            } else finish("","blob-too-large-or-unavailable");
+          } else if (responseType === "arraybuffer") {
+            const value = xhr.response;
+            if (value && value.byteLength <= state.maxBody) {
+              finish(new TextDecoder("utf-8").decode(value),"arraybuffer-utf8");
+            } else finish("","arraybuffer-too-large-or-unavailable");
+          } else {
+            let body = "";
+            try { body = typeof xhr.responseText === "string" ? xhr.responseText : ""; } catch (_) {}
+            if (!body && typeof xhr.response === "string") body = xhr.response;
+            finish(body, body ? "response-text" : "empty-or-inaccessible");
+          }
+        } catch (error) {
+          if (target) emit({kind:"xhrProbe",stage:"read-error",path:cleanUrl(url),
+            responseType,message:"读取商品接口响应失败："+String(error&&error.name||"unknown"),
+            capturedAt:new Date().toISOString()});
+          record(url, xhr.status, type, "", 0);
+        }
       }, { once:true });
       return originalSend.apply(this, arguments);
     };
