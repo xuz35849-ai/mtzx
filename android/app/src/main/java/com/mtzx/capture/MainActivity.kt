@@ -116,6 +116,16 @@ class MainActivity : Activity() {
             runOnUiThread {
                 val obj = runCatching { JSONObject(payload) }.getOrNull() ?: return@runOnUiThread
                 when (obj.optString("type")) {
+                    "diagnostic" -> {
+                        val state = obj.optString("status")
+                        if (state == "STOP_SHOP_CHANGED") {
+                            status.text = "检测到店铺变化，已自动停止采集。原店铺：" + obj.optString("lockedShop") + "；当前页面：" + obj.optString("currentShop")
+                        } else if (state == "LOCK_FAILED") {
+                            status.text = obj.optString("message", "未能锁定当前店铺")
+                        } else if (state == "LOCKED") {
+                            status.text = obj.optString("message", "当前店铺已锁定")
+                        }
+                    }
                     "storeResults" -> {
                         val arr = obj.optJSONArray("top10") ?: return@runOnUiThread
                         for (i in 0 until arr.length()) {
@@ -136,6 +146,9 @@ class MainActivity : Activity() {
                     }
                     "productResults" -> {
                         val shop = obj.optString("shop", "未识别店铺")
+                        val diagnostic = obj.optJSONObject("diagnostic")
+                        val categories = diagnostic?.optJSONArray("categoryCandidates")
+                        val globals = diagnostic?.optJSONArray("globalDataCandidates")
                         val arr = obj.optJSONArray("products")
                         if (arr != null) for (i in 0 until arr.length()) {
                             val item = arr.optJSONObject(i) ?: continue
@@ -164,6 +177,17 @@ class MainActivity : Activity() {
                                     .append("｜¥").append(String.format(Locale.US, "%.2f", item.optDouble("price", 0.0))).append("\n")
                             }
                             append("\n仅诊断可见页面；零销量已过滤。切换店铺会停止本轮采集。")
+                            if (categories != null) {
+                                append("\n候选品类：")
+                                for (i in 0 until minOf(categories.length(), 20)) append(categories.optString(i)).append("、")
+                            }
+                            if (globals != null) {
+                                append("\n疑似页面数据对象：")
+                                for (i in 0 until minOf(globals.length(), 20)) {
+                                    val g = globals.optJSONObject(i) ?: continue
+                                    append(g.optString("key")).append("(").append(g.optString("type")).append(") ")
+                                }
+                            }
                         }
                     }
                 }
