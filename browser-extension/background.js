@@ -10,14 +10,15 @@ async function readRecords() {
 api.runtime.onMessage.addListener(async (message) => {
   if (!message || message.type !== "MTZX_CAPTURE" || !Array.isArray(message.records)) return;
   const oldRecords = await readRecords();
-  const seen = new Set(oldRecords.map(r => r.key));
-  const additions = [];
+  const byKey = new Map(oldRecords.map(r => [r.key, r]));
+  let changed = 0;
   for (const item of message.records) {
-    if (!item || !item.key || seen.has(item.key)) continue;
-    seen.add(item.key);
-    additions.push(item);
+    if (!item || !item.key) continue;
+    const previous = byKey.get(item.key);
+    if (!previous || previous.monthly_sales !== item.monthly_sales) changed++;
+    byKey.set(item.key, item);
   }
-  const merged = oldRecords.concat(additions);
+  const merged = Array.from(byKey.values());
   await api.storage.local.set({ [KEY]: merged });
-  return { saved: additions.length, total: merged.length };
+  return { saved: changed, total: merged.length };
 });
