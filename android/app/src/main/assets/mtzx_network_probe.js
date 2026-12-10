@@ -15,7 +15,7 @@
   const inspect = (text, contentType) => {
     const out = { jsonParsed:false, objectCount:0, productCandidateCount:0, candidateKeys:[], products:[] };
     if (!text || text.length > state.maxBody) return out;
-    const looksJson = /json/i.test(contentType || "") || /^[\\s]*[\\[{]/.test(text);
+    const looksJson = /json/i.test(contentType || "") || /^[\s]*[\[{]/.test(text);
     if (!looksJson) return out;
     let root; try { root = JSON.parse(text); out.jsonParsed = true; } catch (_) { return out; }
     const keySet = new Set(), stack = [root], visitedObjects = new Set(); let visited = 0;
