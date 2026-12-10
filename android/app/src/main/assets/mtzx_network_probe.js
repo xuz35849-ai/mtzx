@@ -76,8 +76,9 @@
   };
   const record = (url, status, type, body, size) => {
     if (!firstParty(url)) return;
-    const meta = inspect(body || "", type || "");
-    const isProductRender = /\/quickbuy\/v1\/poi\/product\/smooth\/render/i.test(cleanUrl(url));
+    const isProductRender = cleanUrl(url).toLowerCase().includes("/quickbuy/v1/poi/product/smooth/render");
+    const meta = isProductRender ? inspect(body || "", type || "") :
+      { jsonParsed:false, objectCount:0, productCandidateCount:0, candidateKeys:[], products:[] };
     emit({ path:cleanUrl(url), status:Number(status)||0, resourceType:type||"",
       responseBytes:Number(size)||0, jsonParsed:meta.jsonParsed, objectCount:meta.objectCount,
       productCandidateCount:meta.productCandidateCount, candidateKeys:meta.candidateKeys,
@@ -113,7 +114,7 @@
     };
     XHR.prototype.send = function() {
       const xhr = this;
-      const target = /\\/quickbuy\\/v1\\/poi\\/product\\/smooth\\/render/i.test(cleanUrl(xhr.__mtzxUrl || ""));
+      const target = cleanUrl(xhr.__mtzxUrl || "").toLowerCase().includes("/quickbuy/v1/poi/product/smooth/render");
       if (target) emit({kind:"xhrProbe",stage:"send",path:cleanUrl(xhr.__mtzxUrl),
         responseType:xhr.responseType||"",message:"已观察到商品接口XHR发送。",capturedAt:new Date().toISOString()});
       xhr.addEventListener("loadend", function() {
