@@ -13,26 +13,57 @@
     } catch (_) { return false; }
   };
   const inspect = (text, contentType) => {
-    const out = { jsonParsed:false, objectCount:0, productCandidateCount:0, candidateKeys:[] };
+    const out = { jsonParsed:false, objectCount:0, productCandidateCount:0, candidateKeys:[], products:[] };
     if (!text || text.length > state.maxBody) return out;
-    const looksJson = /json/i.test(contentType || "") || /^[\s]*[\[{]/.test(text);
+    const looksJson = /json/i.test(contentType || "") || /^[\\s]*[\\[{]/.test(text);
     if (!looksJson) return out;
     let root; try { root = JSON.parse(text); out.jsonParsed = true; } catch (_) { return out; }
-    const keySet = new Set(), stack = [root]; let visited = 0;
-    while (stack.length && visited < 12000) {
+    const keySet = new Set(), stack = [root], visitedObjects = new Set(); let visited = 0;
+    const safePrimitive = v => (typeof v === "string" || typeof v === "number" || typeof v === "boolean") && String(v).length <= 180;
+    const pick = (obj, re) => {
+      const result = {};
+      for (const [k,v] of Object.entries(obj || {})) {
+        if (re.test(k) && safePrimitive(v)) result[k] = v;
+      }
+      return result;
+    };
+    while (stack.length && visited < 16000) {
       const v = stack.pop(); visited++;
-      if (!v || typeof v !== "object") continue;
-      if (Array.isArray(v)) { for (let i=0;i<Math.min(v.length,1000);i++) stack.push(v[i]); continue; }
+      if (!v || typeof v !== "object" || visitedObjects.has(v)) continue;
+      visitedObjects.add(v);
+      if (Array.isArray(v)) { for (let i=0;i<Math.min(v.length,1500);i++) stack.push(v[i]); continue; }
       out.objectCount++;
-      const keys = Object.keys(v); keys.forEach(k => { if (keySet.size < 80) keySet.add(k); });
+      const keys = Object.keys(v); keys.forEach(k => { if (keySet.size < 120) keySet.add(k); });
       const lower = keys.map(k=>k.toLowerCase());
-      const hasName = lower.some(k=>/(name|title|goodsname|productname)/.test(k));
-      const hasPrice = lower.some(k=>/(price|saleprice|originprice)/.test(k));
-      const hasSales = lower.some(k=>/(sales|monthlysales|monthlysale|sold|sellcount)/.test(k));
-      if (hasName && (hasPrice || hasSales)) out.productCandidateCount++;
-      for (const k of keys) { const x=v[k]; if (x && typeof x==="object" && stack.length<12000) stack.push(x); }
+      const hasName = lower.some(k=>/(^name$|title|goodsname|productname)/.test(k));
+      const hasPrice = lower.some(k=>/(price|min_price|saleprice|originprice)/.test(k));
+      const hasId = lower.some(k=>/(cspu_id|spu_id|product_id|goods_id)/.test(k));
+      if (hasName && (hasPrice || hasId)) {
+        out.productCandidateCount++;
+        if (out.products.length < 300) {
+          const product = pick(v, /^(cspu_id|spu_id|product_id|goods_id|name|title|min_price|member_price|unify_price|cspu_sold_out|cspu_type|sku_label|standardCategorys|category_name|category_id)$/i);
+          const sales = pick(v, /(sale|sold|sales|sell|volume|month|monthly|销量|月售|已售|售出)/i);
+          if (Object.keys(sales).length) product.salesFieldCandidates = sales;
+          const skuArray = Object.entries(v).find(([k,val]) => /^(skus|sku_list|skuList)$/i.test(k) && Array.isArray(val));
+          if (skuArray) {
+            product.skuCount = skuArray[1].length;
+            product.skus = skuArray[1].slice(0,80).map(sku => {
+              if (!sku || typeof sku !== "object" || Array.isArray(sku)) return null;
+              const item = pick(sku, /(sku.?id|spec|name|title|price|stock|sold|sale|sales|sell|volume|month|数量|销量|月售|已售)/i);
+              const sf = pick(sku, /(sale|sold|sales|sell|volume|month|销量|月售|已售|售出)/i);
+              if (Object.keys(sf).length) item.salesFieldCandidates = sf;
+              return item;
+            }).filter(Boolean);
+          }
+          out.products.push(product);
+        }
+      }
+      for (const k of keys) {
+        const x=v[k];
+        if (x && typeof x === "object" && stack.length < 16000) stack.push(x);
+      }
     }
-    out.candidateKeys = Array.from(keySet).filter(k=>/(goods|product|sku|name|title|price|sales|sold|category|spu)/i.test(k)).slice(0,40);
+    out.candidateKeys = Array.from(keySet).filter(k=>/(goods|product|sku|name|title|price|sales|sold|category|spu|volume|month)/i.test(k)).slice(0,80);
     return out;
   };
   const emit = e => {
@@ -46,9 +77,13 @@
   const record = (url, status, type, body, size) => {
     if (!firstParty(url)) return;
     const meta = inspect(body || "", type || "");
+    const isProductRender = /\\/quickbuy\\/v1\\/poi\\/product\\/smooth\\/render/i.test(cleanUrl(url));
     emit({ path:cleanUrl(url), status:Number(status)||0, resourceType:type||"",
       responseBytes:Number(size)||0, jsonParsed:meta.jsonParsed, objectCount:meta.objectCount,
       productCandidateCount:meta.productCandidateCount, candidateKeys:meta.candidateKeys,
+      extractedProducts: isProductRender ? meta.products : undefined,
+      extractedProductCount: isProductRender ? meta.products.length : 0,
+      salesFieldInspection: isProductRender ? meta.products.filter(p=>p.salesFieldCandidates || (p.skus||[]).some(s=>s.salesFieldCandidates)).length : 0,
       capturedAt:new Date().toISOString() });
   };
   const originalFetch = window.fetch;
