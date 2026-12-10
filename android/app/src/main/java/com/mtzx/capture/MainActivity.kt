@@ -92,7 +92,7 @@ class MainActivity : Activity() {
             runOnUiThread{
                 val obj=runCatching{JSONObject(payload)}.getOrNull()?:return@runOnUiThread
                 when(obj.optString("kind")){
-                    "ready","start","dualReady"->status.text=obj.optString("message")
+                    "ready","start","dualReady","probeStatus"->status.text=obj.optString("message")
                     "summary"->{val arr=obj.optJSONArray("events")?:JSONArray();for(i in 0 until arr.length())events.put(arr.optJSONObject(i)?:JSONObject());diagnosticJson=buildReport();exportButton.isEnabled=true;renderSummary(obj.optString("message"))}
                     "domSnapshot"->{events.put(obj);diagnosticJson=buildReport();exportButton.isEnabled=true;renderSummary("双通道诊断运行中：已记录可见DOM候选和资源元数据。")}
                     else->{if(diagnosticStarted&&obj.has("path")){events.put(obj);diagnosticJson=buildReport();exportButton.isEnabled=true;renderSummary("正在监听页面网络响应与可见DOM变化。")}}
