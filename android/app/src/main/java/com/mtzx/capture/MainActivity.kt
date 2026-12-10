@@ -42,7 +42,7 @@ class MainActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(12,12,12,8) }
-        val title = TextView(this).apply { text="MTZX V4｜网页数据诊断"; textSize=20f; setPadding(4,8,4,12) }
+        val title = TextView(this).apply { text="MTZX V5｜双通道诊断"; textSize=20f; setPadding(4,8,4,12) }
         val open = Button(this).apply { text="打开美团官方页面" }
         val lock = Button(this).apply { text="我已进入目标店铺｜锁定诊断" }
         val stop = Button(this).apply { text="停止诊断" }
@@ -67,7 +67,9 @@ class MainActivity : Activity() {
         }
         if(WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)){
             val probe=assets.open("mtzx_network_probe.js").bufferedReader(Charsets.UTF_8).use{it.readText()}
+            val dualProbe=assets.open("mtzx_dual_probe.js").bufferedReader(Charsets.UTF_8).use{it.readText()}
             WebViewCompat.addDocumentStartJavaScript(web,probe,setOf("https://*.meituan.com","https://meituan.com"))
+            WebViewCompat.addDocumentStartJavaScript(web,dualProbe,setOf("https://*.meituan.com","https://meituan.com"))
         }else status.text="当前Android System WebView不支持文档开始脚本。请更新Android System WebView或Chrome后重试。"
         open.setOnClickListener{web.loadUrl("https://h5.waimai.meituan.com/");status.text="正在打开美团官方页面…"}
         lock.setOnClickListener{
@@ -90,24 +92,28 @@ class MainActivity : Activity() {
             runOnUiThread{
                 val obj=runCatching{JSONObject(payload)}.getOrNull()?:return@runOnUiThread
                 when(obj.optString("kind")){
-                    "ready","start"->status.text=obj.optString("message")
+                    "ready","start","dualReady"->status.text=obj.optString("message")
                     "summary"->{val arr=obj.optJSONArray("events")?:JSONArray();for(i in 0 until arr.length())events.put(arr.optJSONObject(i)?:JSONObject());diagnosticJson=buildReport();exportButton.isEnabled=true;renderSummary(obj.optString("message"))}
-                    else->{if(diagnosticStarted&&obj.has("path")){events.put(obj);diagnosticJson=buildReport();exportButton.isEnabled=true;renderSummary("正在监听页面正常网络响应。仅保存结构摘要，不保存响应正文或账号凭据。")}}
+                    "domSnapshot"->{events.put(obj);diagnosticJson=buildReport();exportButton.isEnabled=true;renderSummary("双通道诊断运行中：已记录可见DOM候选和资源元数据。")}
+                    else->{if(diagnosticStarted&&obj.has("path")){events.put(obj);diagnosticJson=buildReport();exportButton.isEnabled=true;renderSummary("正在监听页面网络响应与可见DOM变化。")}}
                 }
             }
         }
     }
     private fun buildReport():String{
-        return JSONObject().put("app","MTZX V4 network diagnostic")
+        return JSONObject().put("app","MTZX V5 dual diagnostic")
             .put("createdAt",SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ssXXX",Locale.US).format(Date()))
             .put("events",events)
-            .put("privacy","仅记录美团一方响应路径（不含查询参数）、状态、内容类型、字节数和JSON结构字段线索；不保存正文、Cookie、令牌、密码或请求头。").toString(2)
+            .put("privacy","网络通道仅记录响应结构元数据；页面通道仅记录视口内可见DOM商品文本候选及美团资源元数据。不会保存响应正文、Cookie、令牌、密码、请求头或输入框内容。分享前请检查商品文本样本。").toString(2)
     }
     private fun renderSummary(message:String){
-        var parsed=0;var candidates=0;var bytes=0L;val paths=linkedSetOf<String>()
-        for(i in 0 until events.length()){val e=events.optJSONObject(i)?:continue;if(e.has("path")){paths.add(e.optString("path"));if(e.optBoolean("jsonParsed"))parsed++;candidates+=e.optInt("productCandidateCount");bytes+=e.optLong("responseBytes")}}
+        var parsed=0;var candidates=0;var bytes=0L;var domSnapshots=0;var domCandidates=0;var resourceHints=0;val paths=linkedSetOf<String>()
+        for(i in 0 until events.length()){val e=events.optJSONObject(i)?:continue
+            if(e.has("path")){paths.add(e.optString("path"));if(e.optBoolean("jsonParsed"))parsed++;candidates+=e.optInt("productCandidateCount");bytes+=e.optLong("responseBytes")}
+            if(e.optString("kind")=="domSnapshot"){domSnapshots++;domCandidates+=e.optInt("visibleProductTextCandidateCount");resourceHints+=e.optInt("resourceCount")}
+        }
         status.text=message
-        details.text="响应路径数：${paths.size}\nJSON可解析响应：${parsed} 次\n疑似商品对象线索：${candidates} 个\n响应体大小统计：${bytes} 字节\n\n"+paths.take(25).joinToString("\n")
+        details.text="网络响应路径数：${paths.size}\nJSON可解析响应：${parsed} 次\n网络商品对象线索：${candidates} 个\nDOM快照数：${domSnapshots}\n可见商品文本候选累计：${domCandidates}\n资源元数据线索累计：${resourceHints}\n响应体大小统计：${bytes} 字节\n\n"+paths.take(25).joinToString("\n")
     }
     private fun saveReport(){
         if(diagnosticJson.isBlank()){Toast.makeText(this,"尚无诊断数据。",Toast.LENGTH_LONG).show();return}
