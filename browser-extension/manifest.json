@@ -1,0 +1,30 @@
+{
+  "manifest_version": 2,
+  "name": "MTZX Visible Page Collector",
+  "version": "1.0.0",
+  "description": "Collects product information visibly rendered on pages you are authorized to access. Manual scrolling remains under user control.",
+  "permissions": ["activeTab", "storage", "tabs"],
+  "browser_action": {
+    "default_title": "MTZX Collector",
+    "default_popup": "popup.html"
+  },
+  "background": {
+    "scripts": ["background.js"]
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "*://*.meituan.com/*",
+        "*://*.dianping.com/*"
+      ],
+      "js": ["content.js"],
+      "run_at": "document_idle"
+    }
+  ],
+  "browser_specific_settings": {
+    "gecko": {
+      "id": "mtzx-visible-collector@xuz35849-ai",
+      "strict_min_version": "109.0"
+    }
+  }
+}
