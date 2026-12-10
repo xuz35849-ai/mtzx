@@ -144,47 +144,45 @@
     state.phase = "waiting_stable";
     send("status", {message: reason + "；等待页面连续稳定4秒", shop: state.lockedShop});
     clearTimeout(state.stableTimer);
-    state.stableSince = Date.now();
-    state.stableTimer = setTimeout(() => {
+    if (state.observer) state.observer.disconnect();
+    const finish = () => {
       if (!state.active) return;
+      if (state.observer) state.observer.disconnect();
       if (!sameShop()) return stop("店铺身份不匹配，停止采集。");
       state.phase = "scanning";
       snapshot();
       next();
-    }, 4000);
-  };
-  const observeMutations = () => {
-    if (state.observer) state.observer.disconnect();
+    };
+    state.stableTimer = setTimeout(finish, 4000);
     state.observer = new MutationObserver(() => {
       if (!state.active) return;
       clearTimeout(state.stableTimer);
-      state.stableTimer = setTimeout(() => {
-        if (!state.active) return;
-        if (!sameShop()) return stop("检测到店铺身份变化，停止采集。");
-        state.phase = "scanning";
-        snapshot();
-        advanceCategory();
-      }, 4000);
-      send("status", {message: "页面发生变化，重新计算4秒稳定时间", shop: state.lockedShop});
+      state.stableTimer = setTimeout(finish, 4000);
     });
     state.observer.observe(document.documentElement, {subtree:true, childList:true, attributes:true, characterData:true});
   };
   const advanceCategory = () => {
     if (!state.active) return;
     if (!sameShop()) return stop("检测到店铺身份变化，已停止。");
-    const next = state.categories[state.categoryIndex++];
-    if (!next) return report();
-    if (state.seenCategories.has(next.label)) return advanceCategory();
-    state.currentCategory = next.label;
-    state.seenCategories.add(next.label);
+    const label = state.categories[state.categoryIndex++];
+    if (!label) return report();
+    if (state.seenCategories.has(label)) return advanceCategory();
+    state.currentCategory = label;
+    state.seenCategories.add(label);
+    const current = categoryElements().find(x => x.label === label);
+    if (!current || !document.documentElement.contains(current.el)) {
+      state.errors.push("类目控件未能重新定位：" + label);
+      send("status", {message: "类目控件未能重新定位，跳过：" + label});
+      return advanceCategory();
+    }
     state.phase = "switching_category";
-    send("status", {message: "切换店内类目：" + next.label, shop: state.lockedShop});
+    send("status", {message: "切换店内类目：" + label, shop: state.lockedShop});
     try {
-      next.el.click();
+      current.el.click();
       waitStable(advanceCategory, "类目切换完成");
     } catch (e) {
-      state.errors.push("类目点击失败：" + next.label);
-      send("status", {message: "类目点击失败，跳过：" + next.label});
+      state.errors.push("类目点击失败：" + label);
+      send("status", {message: "类目点击失败，跳过：" + label});
       advanceCategory();
     }
   };
@@ -201,11 +199,9 @@
     state.active = true; state.lockedShop = name; state.lockUrl = location.origin;
     state.startedAt = Date.now(); state.products.clear(); state.seenCategories.clear();
     state.pageCount = 0; state.categoryIndex = 0; state.errors = [];
-    state.categories = categoryElements(); state.phase = "locked";
-    send("locked", {shop:name, categoryCandidates:state.categories.map(x=>x.label)});
-    observeMutations();
+    state.categories = categoryElements().map(x => x.label); state.phase = "locked";
+    send("locked", {shop:name, categoryCandidates:state.categories});
     waitStable(() => {
-      snapshot();
       if (state.categories.length) advanceCategory();
       else report();
     }, "店铺已锁定");
