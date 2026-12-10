@@ -3,7 +3,7 @@
   if (!/(^|\.)meituan\.com$/i.test(location.hostname)) return;
 
   const state = {
-    active: false, lockedShop: "", lockUrl: "", stableTimer: 0, observer: null,
+    active: false, lockedShop: "", lockUrl: "", stableTimer: 0,
     categoryIndex: 0, categories: [], seenCategories: new Set(), products: new Map(),
     startedAt: 0, stableSince: 0, phase: "idle", pageCount: 0, errors: []
   };
@@ -139,27 +139,49 @@
     state.phase = "complete";
     state.active = false;
   };
-  const waitStable = (next, reason) => {
+  const waitStable = (next, reason, delay=1000) => {
     if (!state.active) return;
-    state.phase = "waiting_stable";
-    send("status", {message: reason + "；等待页面连续稳定4秒", shop: state.lockedShop});
+    state.phase = "waiting";
+    send("status", {message: reason, shop: state.lockedShop});
     clearTimeout(state.stableTimer);
-    if (state.observer) state.observer.disconnect();
-    const finish = () => {
+    state.stableTimer = setTimeout(() => {
       if (!state.active) return;
-      if (state.observer) state.observer.disconnect();
       if (!sameShop()) return stop("店铺身份不匹配，停止采集。");
       state.phase = "scanning";
-      snapshot();
       next();
-    };
-    state.stableTimer = setTimeout(finish, 4000);
-    state.observer = new MutationObserver(() => {
+    }, delay);
+  };
+  const scrollTarget = () => {
+    const nodes = [document.scrollingElement, ...document.querySelectorAll("div,ul,section,main")].filter(Boolean);
+    return nodes.filter(el => {
+      const r=el.getBoundingClientRect(), st=getComputedStyle(el);
+      return r.width>100 && r.height>120 && r.bottom>0 && r.top<innerHeight &&
+        el.scrollHeight>el.clientHeight+80 && /(auto|scroll)/.test(st.overflowY);
+    }).sort((a,b)=>(b.clientHeight*b.scrollHeight)-(a.clientHeight*a.scrollHeight))[0] || document.scrollingElement || document.documentElement;
+  };
+  const scanCurrentCategory = () => {
+    if (!state.active) return;
+    if (!sameShop()) return stop("检测到店铺身份变化，已停止。");
+    const target=scrollTarget();
+    let stagnant=0, steps=0, lastTop=-1;
+    const tick=()=>{
       if (!state.active) return;
-      clearTimeout(state.stableTimer);
-      state.stableTimer = setTimeout(finish, 4000);
-    });
-    state.observer.observe(document.documentElement, {subtree:true, childList:true, attributes:true, characterData:true});
+      if (!sameShop()) return stop("检测到店铺身份变化，已停止。");
+      snapshot();
+      const before=target.scrollTop;
+      const max=Math.max(0,target.scrollHeight-target.clientHeight);
+      if (before>=max-4 || before===lastTop) stagnant++; else stagnant=0;
+      if (stagnant>=2 || steps>=100) {
+        send("status",{message:"当前类目滑动采集结束，准备下一个类目。",shop:state.lockedShop});
+        return advanceCategory();
+      }
+      lastTop=before;
+      target.scrollTo({top:Math.min(max,before+Math.max(300,Math.floor(target.clientHeight*0.75))),behavior:"auto"});
+      steps++;
+      setTimeout(tick,650);
+    };
+    target.scrollTop=0;
+    setTimeout(tick,350);
   };
   const advanceCategory = () => {
     if (!state.active) return;
@@ -179,7 +201,7 @@
     send("status", {message: "切换店内类目：" + label, shop: state.lockedShop});
     try {
       current.el.click();
-      waitStable(advanceCategory, "类目切换完成");
+      waitStable(scanCurrentCategory, "类目已切换，准备扫描并自动滑动商品列表。", 1200);
     } catch (e) {
       state.errors.push("类目点击失败：" + label);
       send("status", {message: "类目点击失败，跳过：" + label});
@@ -189,7 +211,6 @@
   const stop = message => {
     state.active = false; state.phase = "stopped";
     clearTimeout(state.stableTimer);
-    if (state.observer) state.observer.disconnect();
     send("stopped", {message, shop: state.lockedShop, productCount: state.products.size});
   };
   const start = () => {
@@ -201,10 +222,11 @@
     state.pageCount = 0; state.categoryIndex = 0; state.errors = [];
     state.categories = categoryElements().map(x => x.label); state.phase = "locked";
     send("locked", {shop:name, categoryCandidates:state.categories});
+    send("status", {message:"店铺已锁定，固定等待4秒后开始自动采集。",shop:name});
     waitStable(() => {
       if (state.categories.length) advanceCategory();
-      else report();
-    }, "店铺已锁定");
+      else scanCurrentCategory();
+    }, "等待4秒后启动采集", 4000);
   };
   window.MTZX = {start, stop:()=>stop("用户手动停止"), status:()=>({phase:state.phase,shop:state.lockedShop,products:state.products.size})};
   send("ready", {message:"MTZX V3已就绪。请人工进入目标店铺，再点击锁定并采集。"});
