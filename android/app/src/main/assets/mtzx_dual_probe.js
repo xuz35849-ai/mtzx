@@ -2,7 +2,7 @@
   "use strict";
   if (window.__MTZX_DUAL_PROBE__) return;
   window.__MTZX_DUAL_PROBE__ = true;
-  const state = { active:false, timer:null, observer:null, lastSignature:"", lastAt:0, snapshots:0 };
+  const state = { active:false, timer:null, observer:null, lastSignature:"", lastAt:0, snapshots:0, mutationTimer:null };
   const send = payload => { try { window.MTZXBridge && window.MTZXBridge.onNetworkEvent(JSON.stringify(payload)); } catch (_) {} };
   const visible = el => {
     if (!el || !el.getBoundingClientRect) return false;
@@ -13,7 +13,7 @@
   };
   const norm = s => (s||"").replace(/\\s+/g," ").trim().slice(0,220);
   function scan(reason) {
-    if (!state.active) return;
+    if (!state.active || state.snapshots>=100) return;
     const priceRe=/(¥|￥|\\b\\d+(?:\\.\\d{1,2})?\\s*元)/;
     const salesRe=/(月售|已售|销量|售出|人付款|已拼)/;
     const candidates=[];
@@ -59,7 +59,7 @@
     if(state.timer) clearInterval(state.timer);
     state.timer=setInterval(()=>scan("periodic"),2500);
     if(!state.observer && document.documentElement){
-      state.observer=new MutationObserver(()=>scan("mutation"));
+      state.observer=new MutationObserver(()=>{ if(state.mutationTimer) clearTimeout(state.mutationTimer); state.mutationTimer=setTimeout(()=>scan("mutation"),450); });
       state.observer.observe(document.documentElement,{childList:true,subtree:true,characterData:true});
     }
     addEventListener("scroll",()=>scan("scroll"),{passive:true});
