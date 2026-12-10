@@ -107,13 +107,17 @@ class MainActivity : Activity() {
             .put("privacy","网络通道仅记录响应结构元数据；页面通道仅记录视口内可见DOM商品文本候选及美团资源元数据。不会保存响应正文、Cookie、令牌、密码、请求头或输入框内容。分享前请检查商品文本样本。").toString(2)
     }
     private fun renderSummary(message:String){
-        var parsed=0;var candidates=0;var bytes=0L;var domSnapshots=0;var domCandidates=0;var resourceHints=0;val paths=linkedSetOf<String>()
+        var parsed=0;var candidates=0;var bytes=0L;var domSnapshots=0;var domCandidates=0;var resourceHints=0;var extracted=0;var skuCount=0;var salesFieldProducts=0;val paths=linkedSetOf<String>()
         for(i in 0 until events.length()){val e=events.optJSONObject(i)?:continue
-            if(e.has("path")){paths.add(e.optString("path"));if(e.optBoolean("jsonParsed"))parsed++;candidates+=e.optInt("productCandidateCount");bytes+=e.optLong("responseBytes")}
+            if(e.has("path")){paths.add(e.optString("path"));if(e.optBoolean("jsonParsed"))parsed++;candidates+=e.optInt("productCandidateCount");bytes+=e.optLong("responseBytes")
+                extracted+=e.optInt("extractedProductCount");salesFieldProducts+=e.optInt("salesFieldInspection")
+                val products=e.optJSONArray("extractedProducts")?:JSONArray()
+                for(j in 0 until products.length()){val product=products.optJSONObject(j)?:continue;skuCount+=product.optInt("skuCount")}
+            }
             if(e.optString("kind")=="domSnapshot"){domSnapshots++;domCandidates+=e.optInt("visibleProductTextCandidateCount");resourceHints+=e.optInt("resourceCount")}
         }
         status.text=message
-        details.text="网络响应路径数：${paths.size}\nJSON可解析响应：${parsed} 次\n网络商品对象线索：${candidates} 个\nDOM快照数：${domSnapshots}\n可见商品文本候选累计：${domCandidates}\n资源元数据线索累计：${resourceHints}\n响应体大小统计：${bytes} 字节\n\n"+paths.take(25).joinToString("\n")
+        details.text="网络响应路径数：${paths.size}\\nJSON可解析响应：${parsed} 次\\n网络商品对象线索：${candidates} 个\\n已提取商品样本：${extracted} 个\\nSKU样本数：${skuCount}\\n含销量字段候选的商品：${salesFieldProducts} 个\\nDOM快照数：${domSnapshots}\\n可见商品文本候选累计：${domCandidates}\\n资源元数据线索累计：${resourceHints}\\n响应体大小统计：${bytes} 字节\\n\\n"+paths.take(25).joinToString("\\n")
     }
     private fun saveReport(){
         if(diagnosticJson.isBlank()){Toast.makeText(this,"尚无诊断数据。",Toast.LENGTH_LONG).show();return}
