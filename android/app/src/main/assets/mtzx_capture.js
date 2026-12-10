@@ -1,131 +1,215 @@
 (function () {
-  if (!/(^|\\.)meituan\\.com$/i.test(location.hostname)) return;
-  const stores = new Map();
-  const products = new Map();
-  let enabled = true, timer = null, userGestureAt = 0, lastScrollAt = 0;
-  const norm = s => (s || "").replace(/\\s+/g, " ").trim();
-  const visible = el => {
-    const r = el.getBoundingClientRect();
-    return r.width > 70 && r.height > 24 && r.height < 520 &&
-      r.bottom > 0 && r.top < innerHeight && r.right > 0 && r.left < innerWidth;
+  "use strict";
+  if (!/(^|\.)meituan\.com$/i.test(location.hostname)) return;
+
+  const state = {
+    active: false, lockedShop: "", lockUrl: "", stableTimer: 0, observer: null,
+    categoryIndex: 0, categories: [], seenCategories: new Set(), products: new Map(),
+    startedAt: 0, stableSince: 0, phase: "idle", pageCount: 0, errors: []
   };
-  function numberOf(s) {
-    const m = (s || "").match(/(\\d+(?:\\.\\d+)?)\\s*(万|千)?/);
-    if (!m) return -1;
-    const n = Number(m[1]);
-    return m[2] === "万" ? n * 10000 : m[2] === "千" ? n * 1000 : n;
-  }
-  function isTargetStore(text, name) {
-    const v = (text + " " + name).replace(/\\s+/g, "");
-    if (/(水果店|蔬菜店|药店|餐饮|奶茶|咖啡|烟酒|鲜花|蛋糕|小吃|快餐|面馆|烘焙|服装|手机店)/.test(v)) return false;
-    return /(超市|便利店|便利超市)/.test(v);
-  }
-  function parseStore(text) {
-    const m = text.match(/(?:月售|月销量)\\s*[:：]?\\s*\\d+(?:\\.\\d+)?\\s*(?:万|千)?/);
-    if (!m) return null;
-    const before = text.slice(0, m.index).trim();
-    const name = (before.split(/[|｜·•\\n]/)[0] || "").trim().slice(0,70);
-    if (!name || !isTargetStore(text,name)) return null;
-    return {name,category:"超市/便利店",monthlySales:m[0],salesValue:numberOf(m[0])};
-  }
-  function currentShop() {
+  const clean = s => String(s || "").replace(/\s+/g, " ").trim();
+  const visible = el => {
+    if (!el || !el.getBoundingClientRect) return false;
+    const r = el.getBoundingClientRect(), st = getComputedStyle(el);
+    return st.display !== "none" && st.visibility !== "hidden" && r.width > 4 &&
+      r.height > 4 && r.bottom > 0 && r.top < innerHeight && r.right > 0 && r.left < innerWidth;
+  };
+  const send = (type, data={}) => {
+    try { window.MTZXBridge?.onCapture(JSON.stringify({type, ...data})); } catch (_) {}
+  };
+  const shopName = () => {
     const candidates = [
       document.querySelector("h1")?.innerText,
-      document.querySelector("main h2")?.innerText,
-      document.querySelector("[class*=shop-name]")?.innerText,
+      document.querySelector('[class*="shop-name"]')?.innerText,
+      document.querySelector('[class*="store-name"]')?.innerText,
+      document.querySelector('[class*="merchant-name"]')?.innerText,
       document.title
-    ];
-    for (const c of candidates) {
-      const v=norm(c).replace(/[-_|｜].*$/,"").replace(/美团外卖|美团闪购/g,"").trim();
-      if (v && v.length<=70 && !/首页|搜索|超市便利/.test(v)) return v;
-    }
-    return "未识别店铺";
-  }
-  function parseProduct(raw, shop) {
-    const text=(raw||"").replace(/\\r/g,"\\n");
-    const price=text.match(/[¥￥]\\s*(\\d+(?:\\.\\d{1,2})?)/);
-    if (!price) return null;
-    const sale=text.match(/(?:月售|已售|销量)\\s*[:：]?\\s*(\\d+(?:\\.\\d+)?)\\s*(万|千)?/);
-    const lines=text.split(/\\n+/).map(norm).filter(Boolean);
-    let name="";
-    for (const line of lines) {
-      if (/[¥￥]\\s*\\d/.test(line) || /(?:月售|已售|销量)\\s*[:：]?\\s*\\d/.test(line)) {
-        const cleaned=line.replace(/[¥￥]\\s*\\d+(?:\\.\\d{1,2})?/g," ")
-          .replace(/(?:月售|已售|销量)\\s*[:：]?\\s*\\d+(?:\\.\\d+)?\\s*(?:万|千)?/g," ")
-          .replace(/\\s+/g," ").trim();
-        if(cleaned.length>=2){name=cleaned;break;}
-      } else if(line.length>=2 && line.length<=90 &&
-        !/^(加入购物车|选规格|起送|配送|预计|评价|收藏|满减|优惠|广告|已抢|库存)/.test(line)) {
-        name=line.replace(/^[\\d、.·|｜]+/,"").trim();
-        if(name.length>=2) break;
-      }
-    }
-    if(!name) name=norm(text.slice(0,price.index)).slice(0,90);
-    name=name.replace(/(?:月售|已售|销量).*$/,"").trim().slice(0,90);
-    if(name.length<2 || /^(商品|推荐|热销|搜索结果)$/.test(name)) return null;
-    return {shop,name,price:Number(price[1]),salesText:sale?sale[0]:"页面未显示销量",
-      salesValue:sale?numberOf(sale[0]):-1,raw:norm(text).slice(0,240)};
-  }
-  function send(type, extra) {
-    try { window.MTZXBridge?.onCapture(JSON.stringify(Object.assign({type},extra||{}))); } catch(e) {}
-  }
-  function scan(reason) {
-    if(!enabled) return;
-    const nodes=Array.from(document.querySelectorAll("div,li,article,section"));
-    const storeCandidates=[];
-    const productCandidates=[];
-    for(const el of nodes) {
-      if(!visible(el)) continue;
-      const raw=el.innerText||"", text=norm(raw);
-      if(text.length<3 || text.length>420) continue;
-      if(/(?:月售|月销量)/.test(text)) {
-        const rec=parseStore(text);
-        if(rec) storeCandidates.push({el,rec,text});
-      }
-      if(/[¥￥]\\s*\\d/.test(text) && /(?:月售|已售|销量)/.test(text)) {
-        const rec=parseProduct(raw,currentShop());
-        if(rec) productCandidates.push({el,rec,text});
-      }
-    }
-    const compactStores=storeCandidates.filter(x =>
-      !storeCandidates.some(y=>y.el!==x.el && x.el.contains(y.el) && y.rec.name===x.rec.name));
-    const compactProducts=productCandidates.filter(x =>
-      !productCandidates.some(y=>y.el!==x.el && x.el.contains(y.el) &&
-        y.rec.name===x.rec.name && y.rec.price===x.rec.price));
-    for(const x of compactStores) stores.set(x.rec.name,x.rec);
-    let added=0;
-    for(const x of compactProducts) {
-      const key=x.rec.shop+"|"+x.rec.name+"|"+x.rec.price.toFixed(2);
-      if(!products.has(key)) added++;
-      products.set(key,x.rec);
-    }
-    const list=Array.from(products.values());
-    const known=list.filter(p=>p.salesValue>=0);
-    send("storeResults",{total:stores.size,top10:Array.from(stores.values()).sort((a,b)=>b.salesValue-a.salesValue).slice(0,10)});
-    send("productResults",{shop:currentShop(),total:list.length,added,knownSales:known.length,
-      estimatedRevenue:known.reduce((s,p)=>s+p.price*p.salesValue,0),
-      products:list,reason});
-  }
-  function schedule(reason) { clearTimeout(timer); timer=setTimeout(()=>scan(reason),650); }
-  function markGesture() { userGestureAt=Date.now(); }
-  document.addEventListener("touchstart",markGesture,{passive:true,capture:true});
-  document.addEventListener("touchmove",markGesture,{passive:true,capture:true});
-  document.addEventListener("wheel",markGesture,{passive:true,capture:true});
-  document.addEventListener("scroll",()=>{
-    if(!enabled || Date.now()-userGestureAt>5000) return;
-    const now=Date.now();
-    if(now-lastScrollAt<180) return;
-    lastScrollAt=now;
-    schedule("人工滑动");
-  },{passive:true,capture:true});
-  document.addEventListener("touchend",()=>{if(enabled){markGesture();schedule("人工滑动结束");}},{passive:true,capture:true});
-  window.MTZX={
-    active:true,
-    scan:()=>scan("手动读取"),
-    setEnabled:value=>{enabled=!!value;return enabled;},
-    isEnabled:()=>enabled,
-    getStoreCount:()=>stores.size,
-    getProductCount:()=>products.size
+    ].map(clean).filter(Boolean);
+    return candidates.find(x => x.length >= 2 && x.length <= 70 &&
+      !/(美团|外卖|闪购|首页|搜索|超市便利|商品分类)/.test(x)) || "";
   };
-  schedule("页面初始读取");
+  const normalizedShop = s => clean(s).replace(/[·•\s_\-]/g, "").toLowerCase();
+  const sameShop = () => {
+    const current = shopName();
+    if (!current) return false;
+    const a = normalizedShop(current), b = normalizedShop(state.lockedShop);
+    return a === b || (a.length >= 3 && b.length >= 3 && (a.includes(b) || b.includes(a)));
+  };
+  const parseCount = s => {
+    const m = String(s || "").match(/(\d+(?:\.\d+)?)\s*(万|千)?/);
+    if (!m) return null;
+    return Number(m[1]) * (m[2] === "万" ? 10000 : m[2] === "千" ? 1000 : 1);
+  };
+  const parseSales = text => {
+    const m = String(text || "").match(/(?:月售|已售|销量)\s*[:：]?\s*(\d+(?:\.\d+)?)\s*(万|千)?/);
+    return m ? {value: parseCount(m[0]), label: m[0], status: "visible"} :
+      {value: null, label: "", status: "unknown_needs_verification"};
+  };
+  const parsePrice = text => {
+    const m = String(text || "").match(/[¥￥]\s*(\d+(?:\.\d{1,2})?)/);
+    return m ? Number(m[1]) : null;
+  };
+  const categoryElements = () => {
+    const selectors = [
+      '[role="tab"]', '[role="tablist"] button', '[class*="category"] button',
+      '[class*="category"] a', '[class*="catalog"] button', '[class*="catalog"] a',
+      'nav button', 'nav a'
+    ];
+    const all = Array.from(document.querySelectorAll(selectors.join(",")));
+    const candidates = all.filter(el => visible(el) && clean(el.innerText || el.getAttribute("aria-label")).length <= 24 &&
+      clean(el.innerText || el.getAttribute("aria-label")).length >= 1 &&
+      !/(购物车|结算|加入|搜索|返回|首页|店铺|评价|详情|客服|收藏|分享)/.test(clean(el.innerText)));
+    const unique = [];
+    for (const el of candidates) {
+      const label = clean(el.innerText || el.getAttribute("aria-label"));
+      if (!unique.some(x => x.label === label && x.el.getBoundingClientRect().top === el.getBoundingClientRect().top)) {
+        unique.push({el, label});
+      }
+    }
+    return unique.slice(0, 80);
+  };
+  const productCardCandidates = () => {
+    const selectors = 'li,article,[class*="product"],[class*="goods"],[class*="sku"],[class*="item"]';
+    const nodes = Array.from(document.querySelectorAll(selectors));
+    return nodes.filter(el => {
+      if (!visible(el)) return false;
+      const t = clean(el.innerText);
+      return t.length >= 3 && t.length <= 500 && /[¥￥]\s*\d/.test(t);
+    }).filter(el => !nodes.some(parent => parent !== el && parent.contains(el) &&
+      clean(parent.innerText).length <= 500 && /[¥￥]\s*\d/.test(clean(parent.innerText)) &&
+      parent.querySelectorAll(selectors).length > 0));
+  };
+  const parseCard = el => {
+    const raw = (el.innerText || "").trim();
+    const lines = raw.split(/\n+/).map(clean).filter(Boolean);
+    const price = parsePrice(raw);
+    const sales = parseSales(raw);
+    const nameLine = lines.find(line => !/[¥￥]\s*\d/.test(line) &&
+      !/(月售|已售|销量|加入购物车|选规格|配送|起送|优惠|满减|广告)/.test(line) &&
+      line.length >= 2 && line.length <= 100);
+    const name = nameLine || "";
+    if (!name || price === null) return null;
+    const zero = sales.status === "visible" && sales.value === 0;
+    return {
+      shop: state.lockedShop, name, spec: "", visiblePrice: price,
+      priceType: "page_displayed_price_unverified",
+      salesValue: sales.value, salesLabel: sales.label, salesStatus: sales.status,
+      category: state.currentCategory || "未识别类目",
+      capturedAt: new Date().toISOString(), evidenceText: clean(raw).slice(0, 400),
+      excludedZeroSales: zero
+    };
+  };
+  const snapshot = () => {
+    if (!sameShop()) {
+      stop("检测到店铺身份变化，已停止，未继续访问其他店铺。");
+      return;
+    }
+    state.pageCount++;
+    const cards = productCardCandidates();
+    let added = 0, excludedZero = 0, unknown = 0;
+    for (const el of cards) {
+      const p = parseCard(el);
+      if (!p) continue;
+      if (p.excludedZeroSales) { excludedZero++; continue; }
+      if (p.salesStatus !== "visible") unknown++;
+      const key = [p.shop, p.name, p.spec, p.category].join("|");
+      if (!state.products.has(key)) added++;
+      state.products.set(key, p);
+    }
+    send("progress", {
+      shop: state.lockedShop, category: state.currentCategory || "未识别类目",
+      pageCount: state.pageCount, productCount: state.products.size, added,
+      excludedZero, unknown, phase: state.phase
+    });
+  };
+  const report = () => {
+    const all = Array.from(state.products.values());
+    const bySales = all.filter(p => p.salesStatus === "visible" && p.salesValue > 0)
+      .sort((a,b) => b.salesValue - a.salesValue).slice(0,50);
+    const byRevenue = all.filter(p => p.salesStatus === "visible" && p.salesValue > 0 && p.visiblePrice !== null)
+      .map(p => ({...p, estimatedRevenue: p.visiblePrice * p.salesValue}))
+      .sort((a,b) => b.estimatedRevenue - a.estimatedRevenue).slice(0,50);
+    send("complete", {
+      shop: state.lockedShop, startedAt: new Date(state.startedAt).toISOString(),
+      completedAt: new Date().toISOString(), categoryCount: state.categories.length,
+      completedCategories: Array.from(state.seenCategories), pageCount: state.pageCount,
+      products: all, salesTop50: bySales, estimatedRevenueTop50: byRevenue,
+      note: "销售额仅为页面显示价格×页面显示销量的估算值；价格类型未经确认，不代表实际成交额。销量缺失商品保留为待核实，不进入排名。"
+    });
+    state.phase = "complete";
+    state.active = false;
+  };
+  const waitStable = (next, reason) => {
+    if (!state.active) return;
+    state.phase = "waiting_stable";
+    send("status", {message: reason + "；等待页面连续稳定4秒", shop: state.lockedShop});
+    clearTimeout(state.stableTimer);
+    state.stableSince = Date.now();
+    state.stableTimer = setTimeout(() => {
+      if (!state.active) return;
+      if (!sameShop()) return stop("店铺身份不匹配，停止采集。");
+      state.phase = "scanning";
+      snapshot();
+      next();
+    }, 4000);
+  };
+  const observeMutations = () => {
+    if (state.observer) state.observer.disconnect();
+    state.observer = new MutationObserver(() => {
+      if (!state.active) return;
+      clearTimeout(state.stableTimer);
+      state.stableTimer = setTimeout(() => {
+        if (!state.active) return;
+        if (!sameShop()) return stop("检测到店铺身份变化，停止采集。");
+        state.phase = "scanning";
+        snapshot();
+        advanceCategory();
+      }, 4000);
+      send("status", {message: "页面发生变化，重新计算4秒稳定时间", shop: state.lockedShop});
+    });
+    state.observer.observe(document.documentElement, {subtree:true, childList:true, attributes:true, characterData:true});
+  };
+  const advanceCategory = () => {
+    if (!state.active) return;
+    if (!sameShop()) return stop("检测到店铺身份变化，已停止。");
+    const next = state.categories[state.categoryIndex++];
+    if (!next) return report();
+    if (state.seenCategories.has(next.label)) return advanceCategory();
+    state.currentCategory = next.label;
+    state.seenCategories.add(next.label);
+    state.phase = "switching_category";
+    send("status", {message: "切换店内类目：" + next.label, shop: state.lockedShop});
+    try {
+      next.el.click();
+      waitStable(advanceCategory, "类目切换完成");
+    } catch (e) {
+      state.errors.push("类目点击失败：" + next.label);
+      send("status", {message: "类目点击失败，跳过：" + next.label});
+      advanceCategory();
+    }
+  };
+  const stop = message => {
+    state.active = false; state.phase = "stopped";
+    clearTimeout(state.stableTimer);
+    if (state.observer) state.observer.disconnect();
+    send("stopped", {message, shop: state.lockedShop, productCount: state.products.size});
+  };
+  const start = () => {
+    if (state.active) return;
+    const name = shopName();
+    if (!name) return send("error", {message:"无法从当前页面可靠识别店铺名称。请进入店铺首页后再启动。"});
+    state.active = true; state.lockedShop = name; state.lockUrl = location.origin;
+    state.startedAt = Date.now(); state.products.clear(); state.seenCategories.clear();
+    state.pageCount = 0; state.categoryIndex = 0; state.errors = [];
+    state.categories = categoryElements(); state.phase = "locked";
+    send("locked", {shop:name, categoryCandidates:state.categories.map(x=>x.label)});
+    observeMutations();
+    waitStable(() => {
+      snapshot();
+      if (state.categories.length) advanceCategory();
+      else report();
+    }, "店铺已锁定");
+  };
+  window.MTZX = {start, stop:()=>stop("用户手动停止"), status:()=>({phase:state.phase,shop:state.lockedShop,products:state.products.size})};
+  send("ready", {message:"MTZX V3已就绪。请人工进入目标店铺，再点击锁定并采集。"});
 })();
