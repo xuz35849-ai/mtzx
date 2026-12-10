@@ -77,7 +77,7 @@
   const record = (url, status, type, body, size) => {
     if (!firstParty(url)) return;
     const meta = inspect(body || "", type || "");
-    const isProductRender = /\\/quickbuy\\/v1\\/poi\\/product\\/smooth\\/render/i.test(cleanUrl(url));
+    const isProductRender = /\/quickbuy\/v1\/poi\/product\/smooth\/render/i.test(cleanUrl(url));
     emit({ path:cleanUrl(url), status:Number(status)||0, resourceType:type||"",
       responseBytes:Number(size)||0, jsonParsed:meta.jsonParsed, objectCount:meta.objectCount,
       productCandidateCount:meta.productCandidateCount, candidateKeys:meta.candidateKeys,
