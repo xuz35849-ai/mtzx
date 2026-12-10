@@ -88,7 +88,7 @@ class MainActivity : Activity() {
             } else {
                 complete = false; reportCsv = ""; export.isEnabled = false
                 web.evaluateJavascript("window.MTZX ? window.MTZX.start() : null", null)
-                status.text = "已发送锁定指令，正在识别店铺并等待页面稳定4秒…"
+                status.text = "已锁定目标店铺，固定等待4秒后开始自动采集与滑动。"
             }
         }
         stop.setOnClickListener {
@@ -113,7 +113,7 @@ class MainActivity : Activity() {
                     "ready" -> status.text = obj.optString("message")
                     "locked" -> {
                         lockedShop = obj.optString("shop")
-                        status.text = "已锁定店铺：$lockedShop；等待页面连续稳定4秒。"
+                        status.text = "已锁定店铺：$lockedShop；固定等待4秒后启动。"
                         val cats = obj.optJSONArray("categoryCandidates") ?: JSONArray()
                         details.text = "识别到类目候选：${cats.length()} 个\n" +
                             (0 until cats.length()).joinToString("、") { cats.optString(it) }
