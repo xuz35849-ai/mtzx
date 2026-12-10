@@ -15,6 +15,8 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
+import androidx.webkit.WebViewCompat
+import androidx.webkit.WebViewFeature
 import org.json.JSONArray
 import org.json.JSONObject
 import java.text.SimpleDateFormat
@@ -26,9 +28,9 @@ class MainActivity : Activity() {
     private lateinit var status: TextView
     private lateinit var details: TextView
     private lateinit var exportButton: Button
-    private var reportCsv = ""
-    private var lockedShop = ""
-    private var complete = false
+    private val events = JSONArray()
+    private var diagnosticJson = ""
+    private var diagnosticStarted = false
 
     private fun allowed(url: String): Boolean {
         val uri = runCatching { Uri.parse(url) }.getOrNull() ?: return false
@@ -39,161 +41,87 @@ class MainActivity : Activity() {
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(12, 12, 12, 8) }
-        val title = TextView(this).apply { text = "MTZX V3｜单店采集"; textSize = 20f; setPadding(4, 8, 4, 12) }
-        val open = Button(this).apply { text = "打开美团官方页面" }
-        val lock = Button(this).apply { text = "我已进入目标店铺｜锁定并开始采集" }
-        val stop = Button(this).apply { text = "停止采集" }
-        val export = Button(this).apply { text = "导出当前店铺CSV报告"; isEnabled = false }
-        status = TextView(this).apply {
-            text = "请先打开美团并人工进入一家超市/便利店。登录由你在官方页面内完成。"
-            textSize = 14f; setPadding(4, 8, 4, 8)
-        }
-        details = TextView(this).apply { textSize = 13f; setPadding(4, 4, 4, 8) }
+        val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(12,12,12,8) }
+        val title = TextView(this).apply { text="MTZX V4｜网页数据诊断"; textSize=20f; setPadding(4,8,4,12) }
+        val open = Button(this).apply { text="打开美团官方页面" }
+        val lock = Button(this).apply { text="我已进入目标店铺｜锁定诊断" }
+        val stop = Button(this).apply { text="停止诊断" }
+        val export = Button(this).apply { text="导出诊断报告"; isEnabled=false }
+        status = TextView(this).apply { text="请打开美团官方页面，人工登录并进入目标店铺。"; textSize=14f; setPadding(4,8,4,8) }
+        details = TextView(this).apply { textSize=12f; setPadding(4,4,4,8) }
         web = WebView(this).apply {
-            settings.javaScriptEnabled = true
-            settings.domStorageEnabled = true
-            settings.javaScriptCanOpenWindowsAutomatically = false
-            settings.setSupportMultipleWindows(false)
-            webChromeClient = WebChromeClient()
-            addJavascriptInterface(Bridge(), "MTZXBridge")
-            webViewClient = object : WebViewClient() {
-                override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
-                    if (allowed(request.url.toString())) return false
-                    Toast.makeText(this@MainActivity, "为保护账号安全，仅允许美团官方HTTPS域名", Toast.LENGTH_LONG).show()
-                    return true
+            settings.javaScriptEnabled=true; settings.domStorageEnabled=true
+            settings.javaScriptCanOpenWindowsAutomatically=false; settings.setSupportMultipleWindows(false)
+            webChromeClient=WebChromeClient(); addJavascriptInterface(Bridge(),"MTZXBridge")
+            webViewClient=object:WebViewClient(){
+                override fun shouldOverrideUrlLoading(view:WebView,request:WebResourceRequest):Boolean {
+                    if(allowed(request.url.toString()))return false
+                    Toast.makeText(this@MainActivity,"仅允许美团官方HTTPS页面",Toast.LENGTH_LONG).show();return true
                 }
                 @Suppress("DEPRECATION")
-                override fun shouldOverrideUrlLoading(view: WebView, url: String): Boolean {
-                    if (allowed(url)) return false
-                    Toast.makeText(this@MainActivity, "为保护账号安全，仅允许美团官方HTTPS域名", Toast.LENGTH_LONG).show()
-                    return true
-                }
-                override fun onPageFinished(view: WebView, url: String) {
-                    super.onPageFinished(view, url)
-                    if (!allowed(url)) return
-                    val js = assets.open("mtzx_capture.js").bufferedReader(Charsets.UTF_8).use { it.readText() }
-                    view.evaluateJavascript(js, null)
-                    runOnUiThread { status.text = "页面已打开。请人工进入目标店铺，再点击“锁定并开始采集”。" }
+                override fun shouldOverrideUrlLoading(view:WebView,url:String):Boolean {
+                    if(allowed(url))return false
+                    Toast.makeText(this@MainActivity,"仅允许美团官方HTTPS页面",Toast.LENGTH_LONG).show();return true
                 }
             }
         }
-        open.setOnClickListener {
-            web.loadUrl("https://h5.waimai.meituan.com/")
-            status.text = "正在打开美团官方页面…"
-        }
-        lock.setOnClickListener {
-            if (web.url.isNullOrBlank() || !allowed(web.url!!)) {
-                status.text = "请先打开美团官方页面并人工进入目标店铺。"
-            } else {
-                complete = false; reportCsv = ""; export.isEnabled = false
-                web.evaluateJavascript("window.MTZX ? window.MTZX.start() : null", null)
-                status.text = "已锁定目标店铺，固定等待4秒后开始自动采集与滑动。"
+        if(WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)){
+            val probe=assets.open("mtzx_network_probe.js").bufferedReader(Charsets.UTF_8).use{it.readText()}
+            WebViewCompat.addDocumentStartJavaScript(web,probe,setOf("https://*.meituan.com","https://meituan.com"))
+        }else status.text="当前Android System WebView不支持文档开始脚本。请更新Android System WebView或Chrome后重试。"
+        open.setOnClickListener{web.loadUrl("https://h5.waimai.meituan.com/");status.text="正在打开美团官方页面…"}
+        lock.setOnClickListener{
+            if(web.url.isNullOrBlank()||!allowed(web.url!!))status.text="请先进入美团官方店铺页面。"
+            else{
+                diagnosticStarted=true
+                web.evaluateJavascript("window.MTZX&&window.MTZX.startDiagnostic&&window.MTZX.startDiagnostic()",null)
+                status.text="已锁定当前页面，固定等待4秒。随后请正常浏览商品/切换类目，持续观察响应。"
             }
         }
-        stop.setOnClickListener {
-            web.evaluateJavascript("window.MTZX && window.MTZX.stop()", null)
-            status.text = "已请求停止采集。"
-        }
-        export.setOnClickListener { saveCsv() }
-        root.addView(title); root.addView(open); root.addView(lock); root.addView(stop)
-        root.addView(export); root.addView(status)
-        root.addView(ScrollView(this).apply { addView(details) }, LinearLayout.LayoutParams(-1, 150))
-        root.addView(web, LinearLayout.LayoutParams(-1, 0, 1f))
-        setContentView(root)
-        exportButton = export
+        stop.setOnClickListener{web.evaluateJavascript("window.MTZX&&window.MTZX.stopDiagnostic&&window.MTZX.stopDiagnostic()",null);status.text="已停止记录。"}
+        export.setOnClickListener{saveReport()}
+        root.addView(title);root.addView(open);root.addView(lock);root.addView(stop);root.addView(export);root.addView(status)
+        root.addView(ScrollView(this).apply{addView(details)},LinearLayout.LayoutParams(-1,170))
+        root.addView(web,LinearLayout.LayoutParams(-1,0,1f));setContentView(root);exportButton=export
     }
 
-    inner class Bridge {
-        @JavascriptInterface
-        fun onCapture(payload: String) {
-            runOnUiThread {
-                val obj = runCatching { JSONObject(payload) }.getOrNull() ?: return@runOnUiThread
-                when (obj.optString("type")) {
-                    "ready" -> status.text = obj.optString("message")
-                    "locked" -> {
-                        lockedShop = obj.optString("shop")
-                        status.text = "已锁定店铺：$lockedShop；固定等待4秒后启动。"
-                        val cats = obj.optJSONArray("categoryCandidates") ?: JSONArray()
-                        details.text = "识别到类目候选：${cats.length()} 个\n" +
-                            (0 until cats.length()).joinToString("、") { cats.optString(it) }
-                    }
-                    "status" -> status.text = obj.optString("message")
-                    "progress" -> {
-                        status.text = "店铺：${obj.optString("shop")}｜类目：${obj.optString("category")}\n" +
-                            "已采集商品：${obj.optInt("productCount")}｜本页新增：${obj.optInt("added")}｜" +
-                            "排除零销量：${obj.optInt("excludedZero")}｜销量待核实：${obj.optInt("unknown")}"
-                    }
-                    "error", "stopped" -> status.text = obj.optString("message")
-                    "complete" -> {
-                        lockedShop = obj.optString("shop", lockedShop)
-                        reportCsv = buildCsv(obj)
-                        exportButton.isEnabled = reportCsv.isNotBlank()
-                        val products = obj.optJSONArray("products") ?: JSONArray()
-                        val cats = obj.optJSONArray("completedCategories") ?: JSONArray()
-                        status.text = "采集流程结束：$lockedShop"
-                        details.text = "商品记录：${products.length()} 条\n完成类目：${cats.length()} 个\n" +
-                            "浏览页面：${obj.optInt("pageCount")} 屏\n${obj.optString("note")}"
-                    }
+    inner class Bridge{
+        @JavascriptInterface fun onNetworkEvent(payload:String){
+            runOnUiThread{
+                val obj=runCatching{JSONObject(payload)}.getOrNull()?:return@runOnUiThread
+                when(obj.optString("kind")){
+                    "ready","start"->status.text=obj.optString("message")
+                    "summary"->{val arr=obj.optJSONArray("events")?:JSONArray();for(i in 0 until arr.length())events.put(arr.optJSONObject(i)?:JSONObject());diagnosticJson=buildReport();exportButton.isEnabled=true;renderSummary(obj.optString("message"))}
+                    else->{if(diagnosticStarted&&obj.has("path")){events.put(obj);diagnosticJson=buildReport();exportButton.isEnabled=true;renderSummary("正在监听页面正常网络响应。仅保存结构摘要，不保存响应正文或账号凭据。")}}
                 }
             }
         }
     }
-
-    private fun csv(value: String): String = "\"" + value.replace("\"", "\"\"") + "\""
-
-    private fun buildCsv(result: JSONObject): String {
-        val products = result.optJSONArray("products") ?: JSONArray()
-        val salesTop = result.optJSONArray("salesTop50") ?: JSONArray()
-        val revenueTop = result.optJSONArray("estimatedRevenueTop50") ?: JSONArray()
-        val salesRank = mutableMapOf<String, Int>()
-        val revenueRank = mutableMapOf<String, Int>()
-        fun key(o: JSONObject) = listOf(o.optString("shop"), o.optString("name"), o.optString("category")).joinToString("|")
-        for (i in 0 until salesTop.length()) salesRank[key(salesTop.optJSONObject(i) ?: JSONObject())] = i + 1
-        for (i in 0 until revenueTop.length()) revenueRank[key(revenueTop.optJSONObject(i) ?: JSONObject())] = i + 1
-        val out = StringBuilder()
-        out.append("店铺,商品名称,规格,类目,页面显示价格,价格类型,页面销量,销量状态,销量TOP50名次,估算销售额,销售额TOP50名次,采集时间,证据文本\r\n")
-        for (i in 0 until products.length()) {
-            val p = products.optJSONObject(i) ?: continue
-            val k = key(p)
-            val sales = if (p.isNull("salesValue")) "" else p.optString("salesValue")
-            val revenue = if (p.isNull("salesValue")) "" else {
-                val price = p.optDouble("visiblePrice", Double.NaN)
-                val count = p.optDouble("salesValue", Double.NaN)
-                if (price.isNaN() || count.isNaN()) "" else String.format(Locale.US, "%.2f", price * count)
-            }
-            val fields = listOf(p.optString("shop"), p.optString("name"), p.optString("spec"),
-                p.optString("category"), p.optString("visiblePrice"), p.optString("priceType"),
-                sales, p.optString("salesStatus"), salesRank[k]?.toString() ?: "",
-                revenue, revenueRank[k]?.toString() ?: "", p.optString("capturedAt"), p.optString("evidenceText"))
-            out.append(fields.joinToString(",") { csv(it) }).append("\r\n")
-        }
-        out.append("\r\n说明：估算销售额=页面显示价格×页面显示销量；价格未核验且不代表实际成交额。销量缺失记录标记待核实，不参与排名。\r\n")
-        return out.toString()
+    private fun buildReport():String{
+        return JSONObject().put("app","MTZX V4 network diagnostic")
+            .put("createdAt",SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ssXXX",Locale.US).format(Date()))
+            .put("events",events)
+            .put("privacy","仅记录美团一方响应路径（不含查询参数）、状态、内容类型、字节数和JSON结构字段线索；不保存正文、Cookie、令牌、密码或请求头。").toString(2)
     }
-
-    private fun saveCsv() {
-        if (reportCsv.isBlank()) {
-            Toast.makeText(this, "采集尚未完成，暂时不能导出最终报告。", Toast.LENGTH_LONG).show()
-            return
-        }
-        val stamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.getDefault()).format(Date())
-        val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
-            addCategory(Intent.CATEGORY_OPENABLE); type = "text/csv"
-            putExtra(Intent.EXTRA_TITLE, "MTZX_${lockedShop}_商品采集_$stamp.csv")
-        }
-        startActivityForResult(intent, 3021)
+    private fun renderSummary(message:String){
+        var parsed=0;var candidates=0;var bytes=0L;val paths=linkedSetOf<String>()
+        for(i in 0 until events.length()){val e=events.optJSONObject(i)?:continue;if(e.has("path")){paths.add(e.optString("path"));if(e.optBoolean("jsonParsed"))parsed++;candidates+=e.optInt("productCandidateCount");bytes+=e.optLong("responseBytes")}}
+        status.text=message
+        details.text="响应路径数：${paths.size}\nJSON可解析响应：${parsed} 次\n疑似商品对象线索：${candidates} 个\n响应体大小统计：${bytes} 字节\n\n"+paths.take(25).joinToString("\n")
     }
-
+    private fun saveReport(){
+        if(diagnosticJson.isBlank()){Toast.makeText(this,"尚无诊断数据。",Toast.LENGTH_LONG).show();return}
+        val stamp=SimpleDateFormat("yyyyMMdd_HHmmss",Locale.getDefault()).format(Date())
+        val intent=Intent(Intent.ACTION_CREATE_DOCUMENT).apply{addCategory(Intent.CATEGORY_OPENABLE);type="application/json";putExtra(Intent.EXTRA_TITLE,"MTZX_network_diagnostic_$stamp.json")}
+        startActivityForResult(intent,3022)
+    }
     @Deprecated("Deprecated")
-    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
-        super.onActivityResult(requestCode, resultCode, data)
-        if (requestCode == 3021 && resultCode == RESULT_OK) {
-            val uri = data?.data ?: return
-            runCatching {
-                contentResolver.openOutputStream(uri)?.bufferedWriter(Charsets.UTF_8)?.use { it.write("\uFEFF$reportCsv") }
-            }.onSuccess { Toast.makeText(this, "CSV报告已保存", Toast.LENGTH_LONG).show() }
-                .onFailure { Toast.makeText(this, "保存失败：${it.message}", Toast.LENGTH_LONG).show() }
+    override fun onActivityResult(requestCode:Int,resultCode:Int,data:Intent?){
+        super.onActivityResult(requestCode,resultCode,data)
+        if(requestCode==3022&&resultCode==RESULT_OK){val uri=data?.data?:return
+            runCatching{contentResolver.openOutputStream(uri)?.bufferedWriter(Charsets.UTF_8)?.use{it.write(diagnosticJson)}}
+                .onSuccess{Toast.makeText(this,"诊断报告已保存",Toast.LENGTH_LONG).show()}
+                .onFailure{Toast.makeText(this,"保存失败：${it.message}",Toast.LENGTH_LONG).show()}
         }
     }
 }
