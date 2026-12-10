@@ -1,19 +1,30 @@
-# MTzx Android WebView capture prototype (V2.1 alpha)
+# MTZX Android single-store diagnostic test (V2.2 alpha)
 
-This source scaffold opens the official Meituan HTTPS site in an Android WebView. The user logs in directly on that official page. It does not provide a lookalike login form, collect passwords, read cookies, or submit orders/payments.
+This is a diagnostic build, not the final automatic category crawler.
 
-## Current behavior
-- Restricts navigation to HTTPS hosts under `meituan.com`.
-- Opens the public Meituan H5 entry by default; user can enter another official Meituan HTTPS URL.
-- Injects `assets/mtzx_capture.js` after page load.
-- Starts a user-triggered bounded scan (maximum 20 screens), looking for visible DOM text containing both a currency marker and a displayed sales label (`月售`, `已售`, or `销量`).
-- Deduplicates identical candidate text within one scan and reports per-screen counts.
+## How to test
+1. Install the debug APK from the GitHub Actions artifact.
+2. Open MTZX and use its embedded official Meituan HTTPS page.
+3. Sign in directly on the official Meituan page inside MTZX if needed. The Android WebView does not inherit Chrome's login session.
+4. Manually navigate to one supermarket/convenience store.
+5. Tap **锁定当前店铺并启动诊断**.
+6. The scanner waits until the page has been stable for 4 seconds, then inspects visible product-card text and reports candidate categories, candidate page-global data object names/types, and sanitized resource paths.
+7. Manually navigate within the same store to another category. The scanner waits for another 4-second stable period and scans the visible page.
+8. If the detected store identity changes, scanning stops.
 
-## Limitations
-This is an alpha prototype, not a verified Meituan adapter. Meituan may block WebView, use a different official authentication host, render cards in ways the generic heuristic cannot recognize, or prohibit automated access. If blocked, stop; do not bypass verification, anti-bot controls, or access restrictions. The scanner only emits raw visible-text candidates; it does not guarantee correct product/SKU/price/sales extraction, does not export CSV/JSON, and is not yet connected to the Python analysis pipeline. Human review is required. Missing fields remain blank. Monthly-sales labels are not actual order-line quantities; do not estimate revenue as price multiplied by monthly sales.
+## Scope and safety
+- Only the store manually opened and explicitly locked by the user is in scope.
+- No store-list ranking or automatic navigation to another store.
+- Products with a clearly displayed sales value of zero are excluded. Missing/unreadable sales are not treated as zero.
+- This diagnostic build does **not** automatically click category tabs yet. It first verifies page structure and field extraction.
+- It reads visible page text and page structure metadata inside the embedded WebView. It does not read, export, or transmit passwords, SMS codes, cookies, payment details, or request bodies.
+- Resource diagnostics contain origin + path only; query strings are removed.
+- The lowest visible price is recorded as a candidate price only; it is not yet verified as original price or lowest non-promotional price.
+- Sales-based revenue is an estimate only when the displayed sales metric is a comparable quantity. It is not platform settlement data.
+- The scanner is heuristic and has not been verified against a live authenticated Meituan store. A successful build is not proof of successful collection.
 
 ## Build
-Open `android/` in Android Studio, or build with Gradle 8.9+ and Android Gradle Plugin 8.7.3. No Gradle wrapper is included yet. A repository commit does not install an APK on the user's phone.
+The GitHub Actions workflow builds a debug APK. Download the mtzx-capture-debug-apk artifact from the successful workflow run. No APK should be described as ready until the workflow succeeds.
 
 ## Privacy
-Do not send passwords, SMS codes, cookies, or payment details to MTzx. The user authenticates on the official Meituan page. Review and minimize captured page text before sharing.
+The user signs in directly on the official Meituan page inside the app. MTZX must not request or store account passwords, verification codes, cookies, or payment details. Captured page data should be reviewed before sharing.
