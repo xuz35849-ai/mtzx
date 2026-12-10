@@ -5,13 +5,19 @@ plugins {
 android {
     namespace 'com.mtzx.capture'
     compileSdk 35
-    defaultConfig { applicationId 'com.mtzx.capture'; minSdk 24; targetSdk 35; versionCode 21; versionName '2.1.0-alpha' }
+    defaultConfig {
+        applicationId 'com.mtzx.capture'
+        minSdk 24
+        targetSdk 35
+        versionCode 34
+        versionName '5.3.0-xhr-response-diagnostic'
+    }
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_17
         targetCompatibility JavaVersion.VERSION_17
     }
-    kotlinOptions {
-        jvmTarget = '17'
-    }
+    kotlinOptions { jvmTarget = '17' }
 }
-dependencies { implementation 'com.google.mlkit:text-recognition-chinese:16.0.1' }
+dependencies {
+    implementation 'androidx.webkit:webkit:1.14.0'
+}
